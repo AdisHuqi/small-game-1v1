@@ -274,6 +274,10 @@ class Box {
 
     if (isCurrentlyOnThisBox) return false;
 
+    if (player.launchedFromRamp && player.verticalVelocity > 0) {
+      return false;
+    }
+
     const landTolerance = player.isCrouching ? CROUCH_JUMP_LAND_TOLERANCE : BIG_BOX_LAND_TOLERANCE;
     const highEnoughToLand = player.floorY >= this.size.y - landTolerance;
     const cameFromSmallStep = player.groundY >= STEP_BOX_HEIGHT - 0.1 && player.floorY >= STEP_BOX_HEIGHT - 0.05;
@@ -385,6 +389,7 @@ class TrickshotRamp {
     player.verticalVelocity = Math.max(player.verticalVelocity, TRICKSHOT_RAMP_BOOST);
     player.velocity.z += this.direction * TRICKSHOT_RAMP_FORWARD_BOOST;
     player.grounded = false;
+    player.launchedFromRamp = true;
   }
 }
 
@@ -453,6 +458,7 @@ class Player {
     this.isCrouching = false;
     this.sprayPenalty = 0;
     this.weaponConfig = rifleConfig;
+    this.launchedFromRamp = false;
     this.fireRate = rifleConfig.fireRate;
     this.mesh = this.createBody(color);
     this.visualParts = {};
@@ -623,6 +629,7 @@ class Player {
       this.floorY = this.groundY;
       this.verticalVelocity = 0;
       this.grounded = true;
+      this.launchedFromRamp = false;
     } else {
       this.grounded = false;
     }
@@ -2633,6 +2640,7 @@ class Game {
       if (box.type !== "big") continue;
       if (!box.containsFootprint(player.position.x, player.position.z, PLAYER_RADIUS * 0.35)) continue;
       if (player.groundY >= STEP_BOX_HEIGHT - 0.1 && player.floorY >= STEP_BOX_HEIGHT - 0.12) continue;
+      if (player.launchedFromRamp && player.verticalVelocity > 0) continue;
       const landTolerance = player.isCrouching ? CROUCH_JUMP_LAND_TOLERANCE : BIG_BOX_LAND_TOLERANCE;
       if (player.floorY >= box.size.y - landTolerance) continue;
 
