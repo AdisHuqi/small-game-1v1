@@ -113,7 +113,22 @@ function makeLobbyPlayer(body, slot) {
   };
 }
 
+function ensureLobbyScores(lobby) {
+  lobby.scores ||= {};
+  for (const player of Object.values(lobby.players || {})) {
+    const score = Number(lobby.scores[player.id]);
+    lobby.scores[player.id] = Number.isFinite(score) ? score : 0;
+  }
+  return lobby.scores;
+}
+
+function awardRoundWin(lobby, playerId) {
+  const scores = ensureLobbyScores(lobby);
+  scores[playerId] = (Number(scores[playerId]) || 0) + 1;
+}
+
 function publicLobby(lobby) {
+  const scores = ensureLobbyScores(lobby);
   return {
     id: lobby.id,
     name: lobby.name,
@@ -121,6 +136,7 @@ function publicLobby(lobby) {
     round: lobby.round || 1,
     restartVotes: Object.keys(lobby.restartVotes || {}),
     players: Object.values(lobby.players || {}),
+    scores,
     events: lobby.events || [],
     createdAt: lobby.createdAt
   };
@@ -143,6 +159,7 @@ function prepareLobby(lobby) {
   lobby.events ||= [];
   lobby.round ||= 1;
   lobby.restartVotes ||= {};
+  ensureLobbyScores(lobby);
   return lobby;
 }
 
@@ -157,6 +174,7 @@ function createLobby(db, body) {
     round: 1,
     restartVotes: {},
     players: { [player.id]: player },
+    scores: { [player.id]: 0 },
     events: [],
     createdAt: new Date().toISOString()
   };
@@ -176,6 +194,7 @@ function joinLobby(lobby, body) {
     player = makeLobbyPlayer({ ...body, playerId }, playerCount);
     lobby.players[player.id] = player;
   }
+  ensureLobbyScores(lobby);
   player.name = cleanPlayerName(body.playerName || body.name);
   player.lastSeen = Date.now();
   return player;
@@ -238,6 +257,7 @@ async function handleApi(req, res, url) {
       round: 1,
       restartVotes: {},
       players: { [player.id]: player },
+      scores: { [player.id]: 0 },
       events: [],
       createdAt: new Date().toISOString()
     };
@@ -331,6 +351,7 @@ async function handleApi(req, res, url) {
       if (!target.alive) return sendJson(res, 200, { lobby: publicLobby(lobby), ignored: true });
       target.hp = Math.max(0, target.hp - amount);
       target.alive = target.hp > 0;
+      if (!target.alive) awardRoundWin(lobby, source.id);
       lobby.events.push({
         id: crypto.randomUUID(),
         type: "damage",
@@ -461,6 +482,7 @@ wss.on("connection", (socket) => {
         if (!target.alive) return sendSocket(socket, { type: "lobbyUpdate", lobby: publicLobby(lobby) });
         target.hp = Math.max(0, target.hp - amount);
         target.alive = target.hp > 0;
+        if (!target.alive) awardRoundWin(lobby, source.id);
         const event = {
           id: crypto.randomUUID(),
           type: "damage",

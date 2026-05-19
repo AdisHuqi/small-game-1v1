@@ -144,6 +144,54 @@ body {
   padding: 0 2px;
 }
 
+.scoreboard {
+  position: absolute;
+  top: 18px;
+  right: 18px;
+  width: 230px;
+  padding: 10px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 6px;
+  background: rgba(5, 9, 13, 0.74);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.26);
+}
+
+.scoreboard-title {
+  margin-bottom: 8px;
+  color: #b8c1cc;
+  font-size: 12px;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.scoreboard-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 10px;
+  align-items: center;
+  min-height: 24px;
+  color: #e9f2ff;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.scoreboard-row.me {
+  color: #9df1ff;
+}
+
+.scoreboard-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.scoreboard-score {
+  min-width: 28px;
+  text-align: right;
+  font-size: 18px;
+}
+
 #help {
   position: absolute;
   left: 18px;

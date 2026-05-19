@@ -867,6 +867,8 @@ class Game {
     this.helpEl = document.getElementById("help");
     this.boostStatus = document.getElementById("boostStatus");
     this.pauseStatus = document.getElementById("pauseStatus");
+    this.scoreboard = document.getElementById("scoreboard");
+    this.scoreboardRows = document.getElementById("scoreboardRows");
     this.startOverlay = document.getElementById("startOverlay");
     this.gameOverOverlay = document.getElementById("gameOverOverlay");
     this.winnerText = document.getElementById("winnerText");
@@ -1101,6 +1103,7 @@ class Game {
     this.setWeapon("rifle");
     this.updateCamera();
     this.updateUI();
+    this.updateScoreboard();
   }
 
   createTrainingBots() {
@@ -1752,6 +1755,7 @@ class Game {
     this.multiplayerRound = lobby.round || 1;
     this.remotePlayerId = null;
     this.processedMultiplayerEvents.clear();
+    this.updateScoreboard();
     this.createWorld();
     this.start();
   }
@@ -1762,6 +1766,33 @@ class Game {
 
   getRemoteLobbyPlayer() {
     return this.multiplayerLobby?.players?.find((player) => player.id !== this.multiplayerPlayerId) || null;
+  }
+
+  updateScoreboard() {
+    const visible = Boolean(this.multiplayerMode && this.multiplayerLobby?.players?.length);
+    this.scoreboard.classList.toggle("hidden", !visible);
+    if (!visible) {
+      this.scoreboardRows.innerHTML = "";
+      return;
+    }
+
+    const scores = this.multiplayerLobby.scores || {};
+    this.scoreboardRows.innerHTML = "";
+    for (const player of this.multiplayerLobby.players) {
+      const row = document.createElement("div");
+      row.className = `scoreboard-row${player.id === this.multiplayerPlayerId ? " me" : ""}`;
+
+      const name = document.createElement("span");
+      name.className = "scoreboard-name";
+      name.textContent = player.id === this.multiplayerPlayerId ? `${player.name || "You"} (You)` : player.name || "Friend";
+
+      const score = document.createElement("span");
+      score.className = "scoreboard-score";
+      score.textContent = Number(scores[player.id]) || 0;
+
+      row.append(name, score);
+      this.scoreboardRows.append(row);
+    }
   }
 
   loadSettings() {
@@ -1875,6 +1906,7 @@ class Game {
     this.remotePlayerId = null;
     this.remoteTargetState = null;
     this.processedMultiplayerEvents.clear();
+    this.updateScoreboard();
     for (const pending of this.multiplayerSocketRequests.values()) {
       clearTimeout(pending.timeoutId);
       pending.reject(new Error("Left multiplayer lobby"));
@@ -1953,6 +1985,7 @@ class Game {
   resetLocalMultiplayerRound(lobby) {
     this.multiplayerLobby = lobby;
     this.multiplayerRound = lobby.round || this.multiplayerRound + 1;
+    this.updateScoreboard();
     this.started = false;
     this.paused = false;
     this.gameOver = false;
@@ -2232,6 +2265,7 @@ class Game {
     }
 
     this.multiplayerLobby = lobby;
+    this.updateScoreboard();
     const me = this.getLobbyPlayer(this.multiplayerPlayerId);
     const remote = this.getRemoteLobbyPlayer();
 
