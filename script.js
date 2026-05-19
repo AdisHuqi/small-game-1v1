@@ -21,6 +21,9 @@ const MAX_BHOP_SPEED = 17;
 const BOOST_TIME = 5;
 const STEP_BOX_HEIGHT = 0.85;
 const BIG_BOX_HEIGHT = 2.35;
+const TRICKSHOT_RAMP_HEIGHT = BIG_BOX_HEIGHT;
+const TRICKSHOT_RAMP_BOOST = 13.5;
+const TRICKSHOT_RAMP_FORWARD_BOOST = 4.5;
 const GRAVITY = 18;
 const JUMP_SPEED = 8.0;
 const LOW_GRAPHICS_MODE = true;
@@ -317,6 +320,71 @@ class SpeedBoost {
     const dx = player.position.x - this.mesh.position.x;
     const dz = player.position.z - this.mesh.position.z;
     return Math.hypot(dx, dz) < 2.4;
+  }
+}
+
+class TrickshotRamp {
+  constructor(scene, x, z, width, depth, direction) {
+    this.width = width;
+    this.depth = depth;
+    this.direction = direction;
+    this.position = new THREE.Vector3(x, 0, z);
+    this.cooldowns = new WeakMap();
+
+    const halfWidth = width / 2;
+    const halfDepth = depth / 2;
+    const lowZ = -direction * halfDepth;
+    const highZ = direction * halfDepth;
+    const vertices = new Float32Array([
+      -halfWidth, 0, lowZ,
+      halfWidth, 0, lowZ,
+      -halfWidth, TRICKSHOT_RAMP_HEIGHT, highZ,
+      halfWidth, TRICKSHOT_RAMP_HEIGHT, highZ,
+      -halfWidth, 0, highZ,
+      halfWidth, 0, highZ
+    ]);
+    const indices = [
+      0, 1, 2, 1, 3, 2,
+      4, 2, 5, 5, 2, 3,
+      0, 2, 4,
+      1, 5, 3,
+      0, 4, 1, 1, 4, 5
+    ];
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.BufferAttribute(vertices, 3));
+    geometry.setIndex(indices);
+    geometry.computeVertexNormals();
+
+    this.mesh = new THREE.Mesh(
+      geometry,
+      new THREE.MeshStandardMaterial({
+        color: 0x3f72ff,
+        emissive: 0x102b7a,
+        roughness: 0.5,
+        metalness: 0.03
+      })
+    );
+    this.mesh.position.copy(this.position);
+    this.mesh.castShadow = !LOW_GRAPHICS_MODE;
+    this.mesh.receiveShadow = !LOW_GRAPHICS_MODE;
+    scene.add(this.mesh);
+  }
+
+  touches(player) {
+    return (
+      Math.abs(player.position.x - this.position.x) <= this.width / 2 + PLAYER_RADIUS &&
+      Math.abs(player.position.z - this.position.z) <= this.depth / 2 + PLAYER_RADIUS &&
+      player.floorY <= TRICKSHOT_RAMP_HEIGHT + 0.35
+    );
+  }
+
+  launch(player) {
+    const now = performance.now();
+    if (now - (this.cooldowns.get(player) || 0) < 450) return;
+    this.cooldowns.set(player, now);
+    player.verticalVelocity = Math.max(player.verticalVelocity, TRICKSHOT_RAMP_BOOST);
+    player.velocity.z += this.direction * TRICKSHOT_RAMP_FORWARD_BOOST;
+    player.grounded = false;
   }
 }
 
@@ -848,6 +916,7 @@ class Game {
     this.hitMeshes = [];
     this.boxes = [];
     this.boostPads = [];
+    this.trickshotRamps = [];
     this.bullets = [];
     this.floaters = [];
     this.walls = [];
@@ -1019,6 +1088,7 @@ class Game {
     this.hitMeshes.length = 0;
     this.boxes.length = 0;
     this.boostPads.length = 0;
+    this.trickshotRamps.length = 0;
     this.bullets.length = 0;
     this.floaters.length = 0;
     this.walls.length = 0;
@@ -1242,6 +1312,7 @@ class Game {
   }
 
   createBoxes() {
+    const standaloneRampBoxes = new Set(["-1.5,-11.8", "-1.5,12"]);
     const layouts = [
       [-11, -10, 3.8, 3.8, BIG_BOX_HEIGHT, "big"],
       [-13.55, -10, 3.5, 3.8, STEP_BOX_HEIGHT, "small"],
@@ -1259,7 +1330,21 @@ class Game {
       const box = new Box(this.scene, ...item);
       this.boxes.push(box);
       this.solidMeshes.push(box.mesh);
+      const [x, z, width, depth, height, type] = item;
+      if (type === "big" && height === BIG_BOX_HEIGHT && standaloneRampBoxes.has(`${x},${z}`)) {
+        this.addTrickshotRamps(x, z, width, depth);
+      }
     }
+  }
+
+  addTrickshotRamps(x, z, width, boxDepth) {
+    const rampDepth = 3.6;
+    const rampWidth = width;
+    const gap = 0.05;
+    this.trickshotRamps.push(
+      new TrickshotRamp(this.scene, x, z - boxDepth / 2 - rampDepth / 2 + gap, rampWidth, rampDepth, 1),
+      new TrickshotRamp(this.scene, x, z + boxDepth / 2 + rampDepth / 2 - gap, rampWidth, rampDepth, -1)
+    );
   }
 
   createPickups() {
@@ -2837,6 +2922,10 @@ class Game {
       for (const player of this.players) {
         if (player.alive && pad.touches(player)) player.boostTimer = BOOST_TIME;
       }
+    }
+
+    for (const ramp of this.trickshotRamps) {
+      if (this.player.alive && ramp.touches(this.player)) ramp.launch(this.player);
     }
 
     if (this.healItem.touches(this.player)) {
