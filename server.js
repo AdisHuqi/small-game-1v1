@@ -67,6 +67,15 @@ function safeFilePath(urlPath) {
   return fullPath.startsWith(ROOT) ? fullPath : null;
 }
 
+function serveFile(res, filePath) {
+  const ext = path.extname(filePath);
+  res.writeHead(200, {
+    "Content-Type": contentTypes[ext] || "application/octet-stream",
+    "Cache-Control": "no-store"
+  });
+  fs.createReadStream(filePath).pipe(res);
+}
+
 function cleanProfile(settings) {
   return {
     gameTitle: String(settings.gameTitle || "Oval Arena FPS").slice(0, 28),
@@ -242,17 +251,20 @@ const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, `http://${req.headers.host}`);
     if (url.pathname.startsWith("/api/")) return await handleApi(req, res, url);
 
-    const filePath = safeFilePath(url.pathname);
+    let filePath = safeFilePath(url.pathname);
     if (!filePath || !fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
-      res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+      const acceptsHtml = String(req.headers.accept || "").includes("text/html");
+      const indexPath = path.join(ROOT, "index.html");
+      if (acceptsHtml && fs.existsSync(indexPath)) return serveFile(res, indexPath);
+
+      res.writeHead(404, {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Cache-Control": "no-store"
+      });
       return res.end("Not found");
     }
 
-    const ext = path.extname(filePath);
-    res.writeHead(200, {
-      "Content-Type": contentTypes[ext] || "application/octet-stream"
-    });
-    fs.createReadStream(filePath).pipe(res);
+    return serveFile(res, filePath);
   } catch (error) {
     sendJson(res, 500, { error: error.message || "Server error" });
   }
