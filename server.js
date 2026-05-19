@@ -83,6 +83,7 @@ function cleanProfile(settings) {
     username: String(settings.username || "Player").slice(0, 16),
     sensitivityMultiplier: Math.max(0.5, Math.min(2.5, Number(settings.sensitivityMultiplier) || 1)),
     scopeSensitivityMultiplier: Math.max(0.2, Math.min(2, Number(settings.scopeSensitivityMultiplier) || 1)),
+    fullscreenEnabled: Boolean(settings.fullscreenEnabled),
     keybinds: settings.keybinds && typeof settings.keybinds === "object" ? settings.keybinds : {},
     updatedAt: new Date().toISOString()
   };

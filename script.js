@@ -828,6 +828,7 @@ class Game {
     this.currentWeaponKey = "rifle";
     this.sensitivityMultiplier = 1;
     this.scopeSensitivityMultiplier = 1;
+    this.fullscreenEnabled = false;
     this.gameTitle = "Oval Arena FPS";
     this.username = "Player";
     this.profileId = this.getProfileId();
@@ -884,6 +885,7 @@ class Game {
     this.sensitivityValue = document.getElementById("sensitivityValue");
     this.scopeSensitivitySlider = document.getElementById("scopeSensitivitySlider");
     this.scopeSensitivityValue = document.getElementById("scopeSensitivityValue");
+    this.fullscreenButton = document.getElementById("fullscreenButton");
     this.scopeOverlay = document.getElementById("scopeOverlay");
     this.crosshair = document.getElementById("crosshair");
     this.homePanel = document.getElementById("homePanel");
@@ -897,6 +899,7 @@ class Game {
     this.homeSensitivityValue = document.getElementById("homeSensitivityValue");
     this.homeScopeSensitivitySlider = document.getElementById("homeScopeSensitivitySlider");
     this.homeScopeSensitivityValue = document.getElementById("homeScopeSensitivityValue");
+    this.homeFullscreenButton = document.getElementById("homeFullscreenButton");
     this.keybindList = document.getElementById("keybindList");
     this.lobbyCodeBox = document.getElementById("lobbyCodeBox");
     this.createdLobbyCode = document.getElementById("createdLobbyCode");
@@ -982,6 +985,12 @@ class Game {
     });
     this.homeScopeSensitivitySlider.addEventListener("input", () => {
       this.setScopeSensitivity(Number(this.homeScopeSensitivitySlider.value), this.homeScopeSensitivitySlider);
+    });
+    this.fullscreenButton.addEventListener("click", () => this.toggleFullscreen());
+    this.homeFullscreenButton.addEventListener("click", () => this.toggleFullscreen());
+    document.addEventListener("fullscreenchange", () => {
+      this.fullscreenEnabled = Boolean(document.fullscreenElement);
+      this.updateFullscreenButtons();
     });
     this.usernameInput.addEventListener("input", () => {
       this.updateUsernamePreview();
@@ -1772,6 +1781,7 @@ class Game {
       username: this.usernameInput.value.trim() || "Player",
       sensitivityMultiplier: this.sensitivityMultiplier,
       scopeSensitivityMultiplier: this.scopeSensitivityMultiplier,
+      fullscreenEnabled: this.fullscreenEnabled,
       keybinds: this.keybinds
     };
     localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
@@ -1797,6 +1807,9 @@ class Game {
     }
     if (Number.isFinite(saved.scopeSensitivityMultiplier)) {
       this.scopeSensitivityMultiplier = clamp(saved.scopeSensitivityMultiplier, 0.2, 2);
+    }
+    if (typeof saved.fullscreenEnabled === "boolean") {
+      this.fullscreenEnabled = saved.fullscreenEnabled;
     }
     if (saved.keybinds && typeof saved.keybinds === "object") {
       this.keybinds = { ...defaultKeybinds, ...saved.keybinds };
@@ -1838,6 +1851,8 @@ class Game {
     document.title = this.gameTitle;
     this.setSensitivity(this.sensitivityMultiplier, null, false);
     this.setScopeSensitivity(this.scopeSensitivityMultiplier, null, false);
+    this.updateFullscreenButtons();
+    this.applyFullscreenPreference();
   }
 
   updateUsernamePreview() {
@@ -1984,6 +1999,38 @@ class Game {
     if (source !== this.scopeSensitivitySlider) this.scopeSensitivitySlider.value = this.scopeSensitivityMultiplier;
     if (source !== this.homeScopeSensitivitySlider) this.homeScopeSensitivitySlider.value = this.scopeSensitivityMultiplier;
     if (shouldSave) this.saveSettings();
+  }
+
+  updateFullscreenButtons() {
+    const text = this.fullscreenEnabled ? "Fullscreen On" : "Fullscreen Off";
+    this.fullscreenButton.textContent = text;
+    this.homeFullscreenButton.textContent = text;
+  }
+
+  async setFullscreen(enabled, shouldSave = true) {
+    this.fullscreenEnabled = Boolean(enabled);
+    try {
+      if (window.electronGame?.setFullscreen) {
+        this.fullscreenEnabled = Boolean(await window.electronGame.setFullscreen(this.fullscreenEnabled));
+      } else if (this.fullscreenEnabled && !document.fullscreenElement) {
+        await document.documentElement.requestFullscreen();
+      } else if (!this.fullscreenEnabled && document.fullscreenElement) {
+        await document.exitFullscreen();
+      }
+    } catch {
+      this.fullscreenEnabled = Boolean(document.fullscreenElement);
+    }
+    this.updateFullscreenButtons();
+    if (shouldSave) this.saveSettings();
+  }
+
+  toggleFullscreen() {
+    this.setFullscreen(!this.fullscreenEnabled);
+  }
+
+  applyFullscreenPreference() {
+    if (!window.electronGame?.setFullscreen) return;
+    this.setFullscreen(this.fullscreenEnabled, false);
   }
 
   isAction(code, action) {

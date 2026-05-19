@@ -253,6 +253,23 @@ body {
   text-align: right;
 }
 
+.settings-toggle-button {
+  width: 100%;
+  min-height: 36px;
+  padding: 9px 12px;
+  border: 1px solid rgba(157, 241, 255, 0.34);
+  border-radius: 6px;
+  background: rgba(12, 22, 32, 0.78);
+  color: #e9f2ff;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.settings-toggle-button:hover {
+  border-color: rgba(157, 241, 255, 0.74);
+  background: rgba(20, 38, 52, 0.9);
+}
+
 #weaponHud {
   position: absolute;
   right: 18px;

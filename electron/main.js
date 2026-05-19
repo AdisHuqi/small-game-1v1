@@ -1,5 +1,5 @@
 const path = require("path");
-const { app, BrowserWindow, Menu } = require("electron");
+const { app, BrowserWindow, Menu, ipcMain } = require("electron");
 
 const DEFAULT_BACKEND_URL = "https://small-game-1v1.onrender.com";
 
@@ -23,6 +23,18 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
+  ipcMain.handle("fullscreen:set", (event, enabled) => {
+    const window = BrowserWindow.fromWebContents(event.sender);
+    if (!window) return false;
+    window.setFullScreen(Boolean(enabled));
+    return window.isFullScreen();
+  });
+
+  ipcMain.handle("fullscreen:get", (event) => {
+    const window = BrowserWindow.fromWebContents(event.sender);
+    return window ? window.isFullScreen() : false;
+  });
+
   process.env.GAME_BACKEND_URL ||= DEFAULT_BACKEND_URL;
   createWindow();
 
