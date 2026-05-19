@@ -1471,7 +1471,7 @@ class Game {
       const timeoutId = setTimeout(() => {
         this.multiplayerSocketRequests.delete(requestId);
         reject(new Error("Multiplayer server did not respond."));
-      }, 8000);
+      }, 2500);
       this.multiplayerSocketRequests.set(requestId, { resolve, reject, timeoutId });
       socket.send(JSON.stringify(payload));
     });
@@ -1508,19 +1508,34 @@ class Game {
     this.createdLobbyCode.textContent = "------";
     this.lobbyCodeBox.classList.add("hidden");
     try {
-      const data = await this.sendSocketRequest({
-        type: "createLobby",
-        name: this.gameNameInput.value.trim() || "Friend Lobby",
-        hostProfileId: this.profileId,
-        playerId: this.profileId,
-        playerName: this.usernameInput.value.trim() || "Player"
-      });
+      const data = await this.createLobbyViaSocketOrHttp();
       this.createdLobbyCode.textContent = data.lobby.id;
       this.lobbyCodeBox.classList.remove("hidden");
       this.multiplayerStatus.textContent = `Lobby ${data.lobby.id} is live. Your friend must use this same website link.`;
       this.beginMultiplayer(data.lobby, data.playerId);
     } catch (error) {
       this.multiplayerStatus.textContent = error.message || "Could not create lobby.";
+    }
+  }
+
+  async createLobbyViaSocketOrHttp() {
+    const payload = {
+      name: this.gameNameInput.value.trim() || "Friend Lobby",
+      hostProfileId: this.profileId,
+      playerId: this.profileId,
+      playerName: this.usernameInput.value.trim() || "Player"
+    };
+    try {
+      return await this.sendSocketRequest({ type: "createLobby", ...payload });
+    } catch (socketError) {
+      const response = await fetch("/api/lobbies", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || socketError.message || "Could not create lobby");
+      return data;
     }
   }
 
@@ -1532,18 +1547,32 @@ class Game {
     }
     this.multiplayerStatus.textContent = "Joining lobby...";
     try {
-      const data = await this.sendSocketRequest({
-        type: "joinLobby",
-        lobbyId: code,
-        playerId: this.profileId,
-        playerName: this.usernameInput.value.trim() || "Player"
-      });
+      const data = await this.joinLobbyViaSocketOrHttp(code);
       this.createdLobbyCode.textContent = data.lobby.id;
       this.lobbyCodeBox.classList.remove("hidden");
       this.multiplayerStatus.textContent = "Joined lobby. Starting match...";
       this.beginMultiplayer(data.lobby, data.playerId);
     } catch (error) {
       this.multiplayerStatus.textContent = error.message || "Could not join lobby.";
+    }
+  }
+
+  async joinLobbyViaSocketOrHttp(code) {
+    const payload = {
+      playerId: this.profileId,
+      playerName: this.usernameInput.value.trim() || "Player"
+    };
+    try {
+      return await this.sendSocketRequest({ type: "joinLobby", lobbyId: code, ...payload });
+    } catch (socketError) {
+      const response = await fetch(`/api/lobbies/${code}/join`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || socketError.message || "Could not join lobby");
+      return data;
     }
   }
 
