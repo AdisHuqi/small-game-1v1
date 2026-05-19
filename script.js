@@ -67,37 +67,37 @@ const keybindLabels = {
   sprint: "Sprint",
   reload: "Reload",
   inventory: "Inventory",
-  rifle: "Rifle",
+  rifle: "Sheriff",
   sniper: "Sniper",
   pause: "Pause"
 };
 
-// Rifle settings are grouped here so the weapon is easy to tune later.
+// Sheriff/Deagle settings are grouped here so the weapon is easy to tune later.
 const rifleConfig = {
   key: "rifle",
-  name: "Rifle",
+  name: "Sheriff",
   slot: "1",
-  bulletSpeed: 80,
-  bodyDamage: 30,
-  legDamage: 15,
+  bulletSpeed: 115,
+  bodyDamage: 55,
+  legDamage: 35,
   headDamage: 150,
   headshotInstantKill: true,
-  automatic: true,
-  fireRate: 0.12,
-  recoil: 0.016,
-  spread: 0.0015,
-  movingSpread: 0.012,
-  spraySpread: 0.004,
-  sprayRecoil: 0.004,
-  maxSprayPenalty: 1,
-  sprayBuild: 0.18,
-  sprayDecay: 2.4,
+  automatic: false,
+  fireRate: 0.42,
+  recoil: 0.055,
+  spread: 0.001,
+  movingSpread: 0.018,
+  spraySpread: 0,
+  sprayRecoil: 0,
+  maxSprayPenalty: 0,
+  sprayBuild: 0,
+  sprayDecay: 3,
   stillFirstShotAccuracy: true,
-  maxBulletDistance: 90,
-  bulletLifetime: 1.35,
-  magazineSize: 25,
-  spareMagazines: 5,
-  reloadTime: 1.45
+  maxBulletDistance: 115,
+  bulletLifetime: 1.15,
+  magazineSize: 7,
+  spareMagazines: 6,
+  reloadTime: 1.25
 };
 
 const sniperConfig = {
@@ -128,19 +128,19 @@ const weaponConfigs = {
 
 const npcRifleConfig = {
   key: "npc-rifle",
-  name: "Rifle",
+  name: "Sheriff",
   slot: "",
-  bulletSpeed: 55,
-  bodyDamage: 15,
-  legDamage: 8,
-  headDamage: 22,
+  bulletSpeed: 85,
+  bodyDamage: 55,
+  legDamage: 35,
+  headDamage: 150,
   headshotInstantKill: false,
-  automatic: true,
-  fireRate: 0.65,
+  automatic: false,
+  fireRate: 0.8,
   recoil: 0,
-  spread: 0.16,
-  maxBulletDistance: 70,
-  bulletLifetime: 1.7
+  spread: 0.13,
+  maxBulletDistance: 95,
+  bulletLifetime: 1.35
 };
 
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
@@ -396,11 +396,11 @@ class Player {
     head.position.y = 1.93;
 
     const rifle = new THREE.Mesh(
-      new THREE.BoxGeometry(1.0, 0.12, 0.18),
+      new THREE.BoxGeometry(0.52, 0.16, 0.2),
       new THREE.MeshStandardMaterial({ color: 0x171717, roughness: 0.5 })
     );
     rifle.userData.visual = true;
-    rifle.position.set(0, 1.22, -0.62);
+    rifle.position.set(0, 1.22, -0.46);
 
     group.add(legs, body, head, rifle);
     group.userData.parts = { legs, body, head, rifle };
@@ -562,6 +562,7 @@ class Player {
       parts.body.position.y = crouch ? 0.82 : 1.2;
       parts.head.position.y = crouch ? 1.35 : 1.93;
       parts.rifle.position.y = crouch ? 0.92 : 1.22;
+      parts.rifle.position.z = -0.46;
     }
 
     const zones = {
@@ -1224,31 +1225,33 @@ class Game {
     }
 
     const isSniper = key === "sniper";
+    const isSheriff = !isSniper;
     const metal = new THREE.MeshStandardMaterial({ color: isSniper ? 0x151515 : 0x202020, roughness: 0.45 });
     const dark = new THREE.MeshStandardMaterial({ color: 0x050505, roughness: 0.35 });
     const wood = new THREE.MeshStandardMaterial({ color: isSniper ? 0x2d2218 : 0x5b351e, roughness: 0.65 });
     const body = new THREE.Mesh(
-      new THREE.BoxGeometry(isSniper ? 0.24 : 0.22, isSniper ? 0.16 : 0.18, isSniper ? 1.35 : 1.05),
+      new THREE.BoxGeometry(isSniper ? 0.24 : 0.28, isSniper ? 0.16 : 0.22, isSniper ? 1.35 : 0.48),
       metal
     );
     const barrel = new THREE.Mesh(
-      new THREE.CylinderGeometry(isSniper ? 0.028 : 0.035, isSniper ? 0.028 : 0.035, isSniper ? 1.35 : 0.85, 12),
+      new THREE.CylinderGeometry(isSniper ? 0.028 : 0.04, isSniper ? 0.028 : 0.04, isSniper ? 1.35 : 0.58, 12),
       dark
     );
     barrel.rotation.x = Math.PI / 2;
-    barrel.position.set(0, 0.02, isSniper ? -1.12 : -0.82);
+    barrel.position.set(0, 0.03, isSniper ? -1.12 : -0.48);
 
     const stock = new THREE.Mesh(
-      new THREE.BoxGeometry(isSniper ? 0.32 : 0.28, 0.16, isSniper ? 0.48 : 0.35),
+      new THREE.BoxGeometry(isSniper ? 0.32 : 0.2, isSniper ? 0.16 : 0.42, isSniper ? 0.48 : 0.16),
       wood
     );
-    stock.position.set(0.03, -0.02, isSniper ? 0.78 : 0.58);
+    stock.position.set(0.03, isSniper ? -0.02 : -0.34, isSniper ? 0.78 : 0.1);
+    if (isSheriff) stock.rotation.x = -0.42;
 
     const mag = new THREE.Mesh(
-      new THREE.BoxGeometry(isSniper ? 0.14 : 0.18, isSniper ? 0.2 : 0.34, isSniper ? 0.16 : 0.2),
+      new THREE.BoxGeometry(isSniper ? 0.14 : 0.15, isSniper ? 0.2 : 0.2, isSniper ? 0.16 : 0.12),
       new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.5 })
     );
-    mag.position.set(0, -0.24, -0.08);
+    mag.position.set(0, isSniper ? -0.24 : -0.16, isSniper ? -0.08 : 0.03);
     mag.rotation.x = -0.22;
 
     this.weaponParts.add(body, barrel, stock, mag);
@@ -1270,8 +1273,8 @@ class Game {
       this.weaponParts.add(scope, lens);
     }
 
-    this.weapon.position.set(0.38, -0.32, isSniper ? -0.86 : -0.72);
-    this.weapon.rotation.set(-0.04, -0.08, 0);
+    this.weapon.position.set(isSniper ? 0.38 : 0.32, isSniper ? -0.32 : -0.28, isSniper ? -0.86 : -0.52);
+    this.weapon.rotation.set(isSniper ? -0.04 : -0.02, -0.08, 0);
   }
 
   bindEvents() {
@@ -1917,7 +1920,7 @@ class Game {
       `${forward}${left}${back}${right} move | ${this.keyLabel(this.keybinds.sprint)} sprint | ` +
       `${this.keyLabel(this.keybinds.crouch)} crouch | ` +
       `${this.keyLabel(this.keybinds.jump)} jump | Mouse aim | Left click shoot | Right click scope | ` +
-      `${this.keyLabel(this.keybinds.reload)} reload | ${this.keyLabel(this.keybinds.rifle)} rifle | ` +
+      `${this.keyLabel(this.keybinds.reload)} reload | ${this.keyLabel(this.keybinds.rifle)} sheriff | ` +
       `${this.keyLabel(this.keybinds.sniper)} sniper | ${this.keyLabel(this.keybinds.inventory)} inventory | ` +
       `${this.keyLabel(this.keybinds.pause)} pause`;
   }
@@ -2369,7 +2372,7 @@ class Game {
       this.weapon.rotation.x = -0.16;
       return;
     }
-    this.weapon.position.z = -0.62;
+    this.weapon.position.z = -0.42;
   }
 
   spawnBullet(owner, position, direction, config = rifleConfig) {
