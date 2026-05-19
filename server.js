@@ -115,6 +115,7 @@ function publicLobby(lobby) {
     id: lobby.id,
     name: lobby.name,
     hostPlayerId: lobby.hostPlayerId,
+    round: lobby.round || 1,
     players: Object.values(lobby.players || {}),
     events: lobby.events || [],
     createdAt: lobby.createdAt
@@ -150,6 +151,7 @@ async function handleApi(req, res, url) {
       name: String(body.name || "Friend Lobby").slice(0, 24),
       hostProfileId: String(body.hostProfileId || ""),
       hostPlayerId: player.id,
+      round: 1,
       players: { [player.id]: player },
       events: [],
       createdAt: new Date().toISOString()
@@ -168,6 +170,7 @@ async function handleApi(req, res, url) {
     if (Array.isArray(lobby.players)) lobby.players = {};
     lobby.players ||= {};
     lobby.events ||= [];
+    lobby.round ||= 1;
 
     if (!action && req.method === "GET") {
       return sendJson(res, 200, { lobby: publicLobby(lobby) });
@@ -194,6 +197,7 @@ async function handleApi(req, res, url) {
       const body = await readBody(req);
       const player = lobby.players[String(body.playerId || "")];
       if (!player) return sendJson(res, 403, { error: "Player is not in this lobby" });
+      if (Number(body.round || 1) !== lobby.round) return sendJson(res, 200, { lobby: publicLobby(lobby) });
       player.name = cleanPlayerName(body.playerName || body.name);
       player.lastSeen = Date.now();
       player.state = body.state && typeof body.state === "object" ? body.state : player.state;
@@ -204,10 +208,28 @@ async function handleApi(req, res, url) {
       return sendJson(res, 200, { lobby: publicLobby(lobby) });
     }
 
+    if (action === "reset" && req.method === "POST") {
+      const body = await readBody(req);
+      const player = lobby.players[String(body.playerId || "")];
+      if (!player) return sendJson(res, 403, { error: "Player is not in this lobby" });
+      lobby.round += 1;
+      lobby.events = [];
+      for (const lobbyPlayer of Object.values(lobby.players)) {
+        lobbyPlayer.hp = 150;
+        lobbyPlayer.alive = true;
+        lobbyPlayer.state = null;
+        lobbyPlayer.lastSeen = Date.now();
+      }
+      writeDb(db);
+      console.log(`Reset lobby ${lobbyId} to round ${lobby.round}`);
+      return sendJson(res, 200, { lobby: publicLobby(lobby) });
+    }
+
     if (action === "shot" && req.method === "POST") {
       const body = await readBody(req);
       const player = lobby.players[String(body.playerId || "")];
       if (!player) return sendJson(res, 403, { error: "Player is not in this lobby" });
+      if (Number(body.round || 1) !== lobby.round) return sendJson(res, 200, { ignored: true });
       const event = {
         id: crypto.randomUUID(),
         type: "shot",
@@ -227,6 +249,7 @@ async function handleApi(req, res, url) {
       const source = lobby.players[String(body.sourcePlayerId || "")];
       const target = lobby.players[String(body.targetPlayerId || "")];
       if (!source || !target) return sendJson(res, 403, { error: "Invalid damage players" });
+      if (Number(body.round || 1) !== lobby.round) return sendJson(res, 200, { lobby: publicLobby(lobby), ignored: true });
       const amount = Math.max(0, Math.min(150, Number(body.amount) || 0));
       target.hp = Math.max(0, target.hp - amount);
       target.alive = target.hp > 0;

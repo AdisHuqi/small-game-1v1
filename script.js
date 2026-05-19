@@ -743,6 +743,7 @@ class Game {
     this.multiplayerMode = false;
     this.multiplayerLobby = null;
     this.multiplayerPlayerId = this.profileId;
+    this.multiplayerRound = 1;
     this.multiplayerSyncTimer = 0;
     this.multiplayerBusy = false;
     this.processedMultiplayerEvents = new Set();
@@ -1451,6 +1452,7 @@ class Game {
     this.trainingMode = false;
     this.multiplayerLobby = lobby;
     this.multiplayerPlayerId = playerId || this.profileId;
+    this.multiplayerRound = lobby.round || 1;
     this.remotePlayerId = null;
     this.processedMultiplayerEvents.clear();
     this.createWorld();
@@ -1578,7 +1580,7 @@ class Game {
   restartMatch() {
     const restartTraining = this.trainingMode;
     if (this.multiplayerMode) {
-      this.leaveGame();
+      this.restartMultiplayerRound();
       return;
     }
 
@@ -1594,6 +1596,52 @@ class Game {
     this.reloadTimer = 0;
     this.reloadWeaponKey = null;
     this.keys.clear();
+    this.gameOverOverlay.classList.add("hidden");
+    this.inventoryOpen = false;
+    this.inventoryEl.classList.add("hidden");
+    if (document.pointerLockElement === this.canvas) document.exitPointerLock();
+    this.createWorld();
+    this.countdownEl.textContent = "4";
+    this.start();
+  }
+
+  async restartMultiplayerRound() {
+    if (!this.multiplayerLobby) {
+      this.leaveGame();
+      return;
+    }
+
+    this.winnerText.textContent = "Restarting...";
+    try {
+      const response = await fetch(`/api/lobbies/${this.multiplayerLobby.id}/reset`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ playerId: this.multiplayerPlayerId })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not restart lobby");
+      this.resetLocalMultiplayerRound(data.lobby);
+    } catch (error) {
+      this.winnerText.textContent = error.message || "Could not restart lobby";
+    }
+  }
+
+  resetLocalMultiplayerRound(lobby) {
+    this.multiplayerLobby = lobby;
+    this.multiplayerRound = lobby.round || this.multiplayerRound + 1;
+    this.started = false;
+    this.paused = false;
+    this.gameOver = false;
+    this.trainingMode = false;
+    this.countdownActive = true;
+    this.countdownTime = 4;
+    this.mouseDown = false;
+    this.rightMouseDown = false;
+    this.singleShotQueued = false;
+    this.reloadTimer = 0;
+    this.reloadWeaponKey = null;
+    this.keys.clear();
+    this.processedMultiplayerEvents.clear();
     this.gameOverOverlay.classList.add("hidden");
     this.inventoryOpen = false;
     this.inventoryEl.classList.add("hidden");
@@ -1795,6 +1843,7 @@ class Game {
       body: JSON.stringify({
         playerId: this.multiplayerPlayerId,
         playerName: this.player.name,
+        round: this.multiplayerRound,
         hp: this.player.hp,
         state
       })
@@ -1812,6 +1861,11 @@ class Game {
   }
 
   applyMultiplayerLobby(lobby) {
+    if ((lobby.round || 1) !== this.multiplayerRound) {
+      this.resetLocalMultiplayerRound(lobby);
+      return;
+    }
+
     this.multiplayerLobby = lobby;
     const me = this.getLobbyPlayer(this.multiplayerPlayerId);
     const remote = this.getRemoteLobbyPlayer();
@@ -2115,6 +2169,7 @@ class Game {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         playerId: this.multiplayerPlayerId,
+        round: this.multiplayerRound,
         weaponKey,
         position: { x: position.x, y: position.y, z: position.z },
         direction: { x: direction.x, y: direction.y, z: direction.z }
@@ -2150,6 +2205,7 @@ class Game {
       body: JSON.stringify({
         sourcePlayerId,
         targetPlayerId,
+        round: this.multiplayerRound,
         amount,
         zone
       })
@@ -2277,6 +2333,7 @@ class Game {
       this.updateCamera();
       this.updateUI();
     } else {
+      if (this.multiplayerMode && this.multiplayerLobby) this.updateMultiplayer(delta);
       this.updateFloaters(delta);
     }
 
