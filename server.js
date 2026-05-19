@@ -155,6 +155,7 @@ async function handleApi(req, res, url) {
       createdAt: new Date().toISOString()
     };
     writeDb(db);
+    console.log(`Created lobby ${lobbyId} for ${player.name}`);
     return sendJson(res, 201, { lobby: publicLobby(db.lobbies[lobbyId]), playerId: player.id });
   }
 
@@ -185,6 +186,7 @@ async function handleApi(req, res, url) {
       player.name = cleanPlayerName(body.playerName || body.name);
       player.lastSeen = Date.now();
       writeDb(db);
+      console.log(`Player ${player.name} joined lobby ${lobbyId}`);
       return sendJson(res, 200, { lobby: publicLobby(lobby), playerId: player.id });
     }
 

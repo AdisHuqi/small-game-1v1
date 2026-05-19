@@ -1382,12 +1382,15 @@ class Game {
 
   showMultiplayerMenu() {
     this.multiplayerStatus.textContent = "";
+    this.createdLobbyCode.textContent = "------";
     this.lobbyCodeBox.classList.add("hidden");
     this.setOverlayMode("multiplayer");
   }
 
   async createMultiplayerLobby() {
     this.multiplayerStatus.textContent = "Creating lobby...";
+    this.createdLobbyCode.textContent = "------";
+    this.lobbyCodeBox.classList.add("hidden");
     try {
       const response = await fetch("/api/lobbies", {
         method: "POST",
@@ -1403,7 +1406,7 @@ class Game {
       if (!response.ok) throw new Error(data.error || "Could not create lobby");
       this.createdLobbyCode.textContent = data.lobby.id;
       this.lobbyCodeBox.classList.remove("hidden");
-      this.multiplayerStatus.textContent = "Lobby created. Starting match while you wait for your friend...";
+      this.multiplayerStatus.textContent = `Lobby ${data.lobby.id} is live. Your friend must use this same website link.`;
       this.beginMultiplayer(data.lobby, data.playerId);
     } catch (error) {
       this.multiplayerStatus.textContent = error.message || "Could not create lobby.";
@@ -1427,7 +1430,13 @@ class Game {
         })
       });
       const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Could not join lobby");
+      if (!response.ok) {
+        const message =
+          response.status === 404
+            ? "Lobby not found. Create a new code after the latest Render deploy is live, and make sure both players use the same website link."
+            : data.error || "Could not join lobby";
+        throw new Error(message);
+      }
       this.createdLobbyCode.textContent = data.lobby.id;
       this.lobbyCodeBox.classList.remove("hidden");
       this.multiplayerStatus.textContent = "Joined lobby. Starting match...";
