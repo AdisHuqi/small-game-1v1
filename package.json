@@ -2,5 +2,7 @@
   "scripts": {
     "start": "node server.js"
   },
-  "dependencies": {}
+  "dependencies": {
+    "ws": "^8.20.1"
+  }
 }

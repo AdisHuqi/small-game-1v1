@@ -775,6 +775,9 @@ class Game {
     this.multiplayerRound = 1;
     this.multiplayerSyncTimer = 0;
     this.multiplayerBusy = false;
+    this.multiplayerSocket = null;
+    this.multiplayerSocketRequests = new Map();
+    this.nextSocketRequestId = 1;
     this.processedMultiplayerEvents = new Set();
     this.remotePlayer = null;
     this.remotePlayerId = null;
@@ -1429,23 +1432,88 @@ class Game {
     this.setOverlayMode("multiplayer");
   }
 
+  ensureMultiplayerSocket() {
+    if (this.multiplayerSocket?.readyState === WebSocket.OPEN) return Promise.resolve(this.multiplayerSocket);
+    if (this.multiplayerSocket?.readyState === WebSocket.CONNECTING) {
+      return new Promise((resolve, reject) => {
+        this.multiplayerSocket.addEventListener("open", () => resolve(this.multiplayerSocket), { once: true });
+        this.multiplayerSocket.addEventListener("error", reject, { once: true });
+      });
+    }
+
+    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+    this.multiplayerSocket = new WebSocket(`${protocol}//${window.location.host}`);
+    this.multiplayerSocket.addEventListener("message", (event) => this.handleSocketMessage(event));
+    this.multiplayerSocket.addEventListener("close", () => {
+      if (this.multiplayerMode) this.pauseStatus.textContent = "Multiplayer connection closed";
+    });
+    this.multiplayerSocket.addEventListener("error", () => {
+      this.multiplayerStatus.textContent = "Could not connect to multiplayer server.";
+    });
+
+    return new Promise((resolve, reject) => {
+      this.multiplayerSocket.addEventListener("open", () => resolve(this.multiplayerSocket), { once: true });
+      this.multiplayerSocket.addEventListener("error", reject, { once: true });
+    });
+  }
+
+  sendSocketMessage(message) {
+    if (this.multiplayerSocket?.readyState !== WebSocket.OPEN) return false;
+    this.multiplayerSocket.send(JSON.stringify(message));
+    return true;
+  }
+
+  async sendSocketRequest(message) {
+    const socket = await this.ensureMultiplayerSocket();
+    const requestId = `${Date.now()}-${this.nextSocketRequestId++}`;
+    const payload = { ...message, requestId };
+    return new Promise((resolve, reject) => {
+      const timeoutId = setTimeout(() => {
+        this.multiplayerSocketRequests.delete(requestId);
+        reject(new Error("Multiplayer server did not respond."));
+      }, 8000);
+      this.multiplayerSocketRequests.set(requestId, { resolve, reject, timeoutId });
+      socket.send(JSON.stringify(payload));
+    });
+  }
+
+  handleSocketMessage(event) {
+    let message;
+    try {
+      message = JSON.parse(event.data);
+    } catch {
+      return;
+    }
+
+    if (message.requestId && this.multiplayerSocketRequests.has(message.requestId)) {
+      const pending = this.multiplayerSocketRequests.get(message.requestId);
+      clearTimeout(pending.timeoutId);
+      this.multiplayerSocketRequests.delete(message.requestId);
+      if (message.type === "error") pending.reject(new Error(message.error || "Multiplayer error"));
+      else pending.resolve(message);
+      return;
+    }
+
+    if (message.type === "lobbyUpdate" && message.lobby) this.applyMultiplayerLobby(message.lobby);
+    if (message.type === "lobbyReset" && message.lobby) this.resetLocalMultiplayerRound(message.lobby);
+    if (message.type === "shot" && message.event) this.processMultiplayerEvents([message.event]);
+    if (message.type === "error" && !message.requestId) {
+      this.pauseStatus.textContent = message.error || "Multiplayer error";
+    }
+  }
+
   async createMultiplayerLobby() {
     this.multiplayerStatus.textContent = "Creating lobby...";
     this.createdLobbyCode.textContent = "------";
     this.lobbyCodeBox.classList.add("hidden");
     try {
-      const response = await fetch("/api/lobbies", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: this.gameNameInput.value.trim() || "Friend Lobby",
-          hostProfileId: this.profileId,
-          playerId: this.profileId,
-          playerName: this.usernameInput.value.trim() || "Player"
-        })
+      const data = await this.sendSocketRequest({
+        type: "createLobby",
+        name: this.gameNameInput.value.trim() || "Friend Lobby",
+        hostProfileId: this.profileId,
+        playerId: this.profileId,
+        playerName: this.usernameInput.value.trim() || "Player"
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Could not create lobby");
       this.createdLobbyCode.textContent = data.lobby.id;
       this.lobbyCodeBox.classList.remove("hidden");
       this.multiplayerStatus.textContent = `Lobby ${data.lobby.id} is live. Your friend must use this same website link.`;
@@ -1463,22 +1531,12 @@ class Game {
     }
     this.multiplayerStatus.textContent = "Joining lobby...";
     try {
-      const response = await fetch(`/api/lobbies/${code}/join`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          playerId: this.profileId,
-          playerName: this.usernameInput.value.trim() || "Player"
-        })
+      const data = await this.sendSocketRequest({
+        type: "joinLobby",
+        lobbyId: code,
+        playerId: this.profileId,
+        playerName: this.usernameInput.value.trim() || "Player"
       });
-      const data = await response.json();
-      if (!response.ok) {
-        const message =
-          response.status === 404
-            ? "Lobby not found. Create a new code after the latest Render deploy is live, and make sure both players use the same website link."
-            : data.error || "Could not join lobby";
-        throw new Error(message);
-      }
       this.createdLobbyCode.textContent = data.lobby.id;
       this.lobbyCodeBox.classList.remove("hidden");
       this.multiplayerStatus.textContent = "Joined lobby. Starting match...";
@@ -1602,7 +1660,17 @@ class Game {
     this.multiplayerMode = false;
     this.multiplayerLobby = null;
     this.remotePlayerId = null;
+    this.remoteTargetState = null;
     this.processedMultiplayerEvents.clear();
+    for (const pending of this.multiplayerSocketRequests.values()) {
+      clearTimeout(pending.timeoutId);
+      pending.reject(new Error("Left multiplayer lobby"));
+    }
+    this.multiplayerSocketRequests.clear();
+    if (this.multiplayerSocket) {
+      this.multiplayerSocket.close();
+      this.multiplayerSocket = null;
+    }
     this.countdownActive = true;
     this.countdownTime = 4;
     this.mouseDown = false;
@@ -1654,13 +1722,11 @@ class Game {
 
     this.winnerText.textContent = "Restarting...";
     try {
-      const response = await fetch(`/api/lobbies/${this.multiplayerLobby.id}/reset`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ playerId: this.multiplayerPlayerId })
+      const data = await this.sendSocketRequest({
+        type: "resetRound",
+        lobbyId: this.multiplayerLobby.id,
+        playerId: this.multiplayerPlayerId
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Could not restart lobby");
       this.resetLocalMultiplayerRound(data.lobby);
     } catch (error) {
       this.winnerText.textContent = error.message || "Could not restart lobby";
@@ -1861,11 +1927,10 @@ class Game {
   }
 
   updateMultiplayer(delta) {
-    if (!this.multiplayerMode || !this.multiplayerLobby || this.multiplayerBusy) return;
+    if (!this.multiplayerMode || !this.multiplayerLobby) return;
     this.multiplayerSyncTimer += delta;
     if (this.multiplayerSyncTimer < MULTIPLAYER_SYNC_INTERVAL) return;
     this.multiplayerSyncTimer = 0;
-    this.multiplayerBusy = true;
 
     const state = {
       x: this.player.position.x,
@@ -1882,27 +1947,15 @@ class Game {
       moving: this.player.isMoving
     };
 
-    fetch(`/api/lobbies/${this.multiplayerLobby.id}/state`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        playerId: this.multiplayerPlayerId,
-        playerName: this.player.name,
-        round: this.multiplayerRound,
-        hp: this.player.hp,
-        state
-      })
-    })
-      .then((response) => (response.ok ? response.json() : null))
-      .then((data) => {
-        if (data?.lobby) this.applyMultiplayerLobby(data.lobby);
-      })
-      .catch(() => {
-        this.pauseStatus.textContent = "Multiplayer connection lost";
-      })
-      .finally(() => {
-        this.multiplayerBusy = false;
-      });
+    this.sendSocketMessage({
+      type: "playerState",
+      lobbyId: this.multiplayerLobby.id,
+      playerId: this.multiplayerPlayerId,
+      playerName: this.player.name,
+      round: this.multiplayerRound,
+      hp: this.player.hp,
+      state
+    });
   }
 
   applyMultiplayerLobby(lobby) {
@@ -2241,17 +2294,15 @@ class Game {
 
   sendMultiplayerShot(position, direction, weaponKey) {
     if (!this.multiplayerMode || !this.multiplayerLobby) return;
-    fetch(`/api/lobbies/${this.multiplayerLobby.id}/shot`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        playerId: this.multiplayerPlayerId,
-        round: this.multiplayerRound,
-        weaponKey,
-        position: { x: position.x, y: position.y, z: position.z },
-        direction: { x: direction.x, y: direction.y, z: direction.z }
-      })
-    }).catch(() => {});
+    this.sendSocketMessage({
+      type: "shot",
+      lobbyId: this.multiplayerLobby.id,
+      playerId: this.multiplayerPlayerId,
+      round: this.multiplayerRound,
+      weaponKey,
+      position: { x: position.x, y: position.y, z: position.z },
+      direction: { x: direction.x, y: direction.y, z: direction.z }
+    });
   }
 
   handleMultiplayerHit(hitPlayer, damage, zone, source) {
@@ -2276,17 +2327,15 @@ class Game {
 
   reportMultiplayerDamage(targetPlayerId, amount, zone, sourcePlayerId) {
     if (!this.multiplayerMode || !this.multiplayerLobby || !targetPlayerId || !sourcePlayerId) return;
-    fetch(`/api/lobbies/${this.multiplayerLobby.id}/damage`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        sourcePlayerId,
-        targetPlayerId,
-        round: this.multiplayerRound,
-        amount,
-        zone
-      })
-    }).catch(() => {});
+    this.sendSocketMessage({
+      type: "damage",
+      lobbyId: this.multiplayerLobby.id,
+      sourcePlayerId,
+      targetPlayerId,
+      round: this.multiplayerRound,
+      amount,
+      zone
+    });
   }
 
   spawnDamageText(position, text, color) {

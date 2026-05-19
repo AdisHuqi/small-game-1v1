@@ -2,6 +2,7 @@ const http = require("http");
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
+const { WebSocketServer, WebSocket } = require("ws");
 
 const PORT = Number(process.env.PORT || 3000);
 const ROOT = __dirname;
@@ -120,6 +121,70 @@ function publicLobby(lobby) {
     events: lobby.events || [],
     createdAt: lobby.createdAt
   };
+}
+
+function sendSocket(socket, message) {
+  if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
+}
+
+function broadcastLobby(wss, lobbyId, message, exceptSocket = null) {
+  for (const client of wss.clients) {
+    if (client !== exceptSocket && client.lobbyId === lobbyId) sendSocket(client, message);
+  }
+}
+
+function prepareLobby(lobby) {
+  if (!lobby) return null;
+  if (Array.isArray(lobby.players)) lobby.players = {};
+  lobby.players ||= {};
+  lobby.events ||= [];
+  lobby.round ||= 1;
+  return lobby;
+}
+
+function createLobby(db, body) {
+  const lobbyId = makeLobbyCode(db.lobbies);
+  const player = makeLobbyPlayer(body, 0);
+  db.lobbies[lobbyId] = {
+    id: lobbyId,
+    name: String(body.name || "Friend Lobby").slice(0, 24),
+    hostProfileId: String(body.hostProfileId || ""),
+    hostPlayerId: player.id,
+    round: 1,
+    players: { [player.id]: player },
+    events: [],
+    createdAt: new Date().toISOString()
+  };
+  return { lobby: db.lobbies[lobbyId], player };
+}
+
+function joinLobby(lobby, body) {
+  const playerId = String(body.playerId || crypto.randomUUID());
+  let player = lobby.players[playerId];
+  if (!player) {
+    const playerCount = Object.keys(lobby.players).length;
+    if (playerCount >= 2) {
+      const error = new Error("Lobby is full");
+      error.status = 409;
+      throw error;
+    }
+    player = makeLobbyPlayer({ ...body, playerId }, playerCount);
+    lobby.players[player.id] = player;
+  }
+  player.name = cleanPlayerName(body.playerName || body.name);
+  player.lastSeen = Date.now();
+  return player;
+}
+
+function resetLobby(lobby) {
+  lobby.round += 1;
+  lobby.events = [];
+  for (const lobbyPlayer of Object.values(lobby.players)) {
+    lobbyPlayer.hp = 150;
+    lobbyPlayer.alive = true;
+    lobbyPlayer.state = null;
+    lobbyPlayer.lastSeen = Date.now();
+  }
 }
 
 async function handleApi(req, res, url) {
@@ -294,6 +359,133 @@ const server = http.createServer(async (req, res) => {
     sendJson(res, 500, { error: error.message || "Server error" });
   }
 });
+
+const wss = new WebSocketServer({ server });
+
+wss.on("connection", (socket) => {
+  socket.isAlive = true;
+  socket.on("pong", () => {
+    socket.isAlive = true;
+  });
+
+  socket.on("message", (raw) => {
+    let message;
+    try {
+      message = JSON.parse(raw.toString());
+    } catch {
+      return sendSocket(socket, { type: "error", error: "Invalid WebSocket message" });
+    }
+
+    try {
+      const db = readDb();
+      db.lobbies ||= {};
+      const requestId = message.requestId;
+
+      if (message.type === "createLobby") {
+        const { lobby, player } = createLobby(db, message);
+        writeDb(db);
+        socket.lobbyId = lobby.id;
+        socket.playerId = player.id;
+        console.log(`Created lobby ${lobby.id} for ${player.name} via WebSocket`);
+        return sendSocket(socket, { type: "lobbyCreated", requestId, lobby: publicLobby(lobby), playerId: player.id });
+      }
+
+      const lobbyId = String(message.lobbyId || "");
+      const lobby = prepareLobby(db.lobbies[lobbyId]);
+      if (!lobby) return sendSocket(socket, { type: "error", requestId, error: "Lobby not found" });
+
+      if (message.type === "joinLobby") {
+        const player = joinLobby(lobby, message);
+        writeDb(db);
+        socket.lobbyId = lobby.id;
+        socket.playerId = player.id;
+        console.log(`Player ${player.name} joined lobby ${lobby.id} via WebSocket`);
+        sendSocket(socket, { type: "joinedLobby", requestId, lobby: publicLobby(lobby), playerId: player.id });
+        return broadcastLobby(wss, lobby.id, { type: "lobbyUpdate", lobby: publicLobby(lobby) }, socket);
+      }
+
+      const player = lobby.players[String(message.playerId || socket.playerId || "")];
+      if (!player) return sendSocket(socket, { type: "error", requestId, error: "Player is not in this lobby" });
+      socket.lobbyId = lobby.id;
+      socket.playerId = player.id;
+
+      if (message.type === "playerState") {
+        if (Number(message.round || 1) !== lobby.round) {
+          return sendSocket(socket, { type: "lobbyUpdate", lobby: publicLobby(lobby) });
+        }
+        player.name = cleanPlayerName(message.playerName || player.name);
+        player.lastSeen = Date.now();
+        player.state = message.state && typeof message.state === "object" ? message.state : player.state;
+        if (typeof message.hp === "number") player.hp = Math.max(0, Math.min(150, message.hp));
+        player.alive = player.hp > 0;
+        lobby.events = lobby.events.filter((event) => Date.now() - event.createdAt < 5000);
+        writeDb(db);
+        return broadcastLobby(wss, lobby.id, { type: "lobbyUpdate", lobby: publicLobby(lobby) }, socket);
+      }
+
+      if (message.type === "shot") {
+        if (Number(message.round || 1) !== lobby.round) return;
+        const event = {
+          id: crypto.randomUUID(),
+          type: "shot",
+          playerId: player.id,
+          weaponKey: message.weaponKey === "sniper" ? "sniper" : "rifle",
+          position: message.position,
+          direction: message.direction,
+          createdAt: Date.now()
+        };
+        lobby.events.push(event);
+        writeDb(db);
+        return broadcastLobby(wss, lobby.id, { type: "shot", event }, socket);
+      }
+
+      if (message.type === "damage") {
+        if (Number(message.round || 1) !== lobby.round) {
+          return sendSocket(socket, { type: "lobbyUpdate", lobby: publicLobby(lobby) });
+        }
+        const source = lobby.players[String(message.sourcePlayerId || "")];
+        const target = lobby.players[String(message.targetPlayerId || "")];
+        if (!source || !target) return sendSocket(socket, { type: "error", requestId, error: "Invalid damage players" });
+        const amount = Math.max(0, Math.min(150, Number(message.amount) || 0));
+        target.hp = Math.max(0, target.hp - amount);
+        target.alive = target.hp > 0;
+        const event = {
+          id: crypto.randomUUID(),
+          type: "damage",
+          sourcePlayerId: source.id,
+          targetPlayerId: target.id,
+          amount,
+          zone: String(message.zone || "body"),
+          hp: target.hp,
+          createdAt: Date.now()
+        };
+        lobby.events.push(event);
+        writeDb(db);
+        return broadcastLobby(wss, lobby.id, { type: "lobbyUpdate", lobby: publicLobby(lobby) });
+      }
+
+      if (message.type === "resetRound") {
+        resetLobby(lobby);
+        writeDb(db);
+        console.log(`Reset lobby ${lobby.id} to round ${lobby.round} via WebSocket`);
+        return broadcastLobby(wss, lobby.id, { type: "lobbyReset", requestId, lobby: publicLobby(lobby) });
+      }
+    } catch (error) {
+      sendSocket(socket, { type: "error", requestId: message?.requestId, error: error.message || "WebSocket server error" });
+    }
+  });
+});
+
+setInterval(() => {
+  for (const socket of wss.clients) {
+    if (!socket.isAlive) {
+      socket.terminate();
+      continue;
+    }
+    socket.isAlive = false;
+    socket.ping();
+  }
+}, 30000);
 
 server.listen(PORT, () => {
   console.log(`Oval Arena FPS backend running at http://localhost:${PORT}/`);
