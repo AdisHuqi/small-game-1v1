@@ -235,12 +235,18 @@ body {
   align-items: center;
 }
 
-#sensitivitySlider {
+#sensitivitySlider,
+#scopeSensitivitySlider,
+#homeSensitivitySlider,
+#homeScopeSensitivitySlider {
   width: 100%;
   accent-color: #9df1ff;
 }
 
-#sensitivityValue {
+#sensitivityValue,
+#scopeSensitivityValue,
+#homeSensitivityValue,
+#homeScopeSensitivityValue {
   color: #e9f2ff;
   font-size: 13px;
   font-weight: 800;

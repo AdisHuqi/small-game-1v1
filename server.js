@@ -82,6 +82,7 @@ function cleanProfile(settings) {
     gameTitle: String(settings.gameTitle || "Oval Arena FPS").slice(0, 28),
     username: String(settings.username || "Player").slice(0, 16),
     sensitivityMultiplier: Math.max(0.5, Math.min(2.5, Number(settings.sensitivityMultiplier) || 1)),
+    scopeSensitivityMultiplier: Math.max(0.2, Math.min(2, Number(settings.scopeSensitivityMultiplier) || 1)),
     keybinds: settings.keybinds && typeof settings.keybinds === "object" ? settings.keybinds : {},
     updatedAt: new Date().toISOString()
   };

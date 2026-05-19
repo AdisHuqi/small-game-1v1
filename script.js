@@ -800,6 +800,7 @@ class Game {
     this.isSprinting = false;
     this.currentWeaponKey = "rifle";
     this.sensitivityMultiplier = 1;
+    this.scopeSensitivityMultiplier = 1;
     this.gameTitle = "Oval Arena FPS";
     this.username = "Player";
     this.profileId = this.getProfileId();
@@ -854,6 +855,8 @@ class Game {
     this.shotCooldownLabel = document.getElementById("shotCooldownLabel");
     this.sensitivitySlider = document.getElementById("sensitivitySlider");
     this.sensitivityValue = document.getElementById("sensitivityValue");
+    this.scopeSensitivitySlider = document.getElementById("scopeSensitivitySlider");
+    this.scopeSensitivityValue = document.getElementById("scopeSensitivityValue");
     this.scopeOverlay = document.getElementById("scopeOverlay");
     this.crosshair = document.getElementById("crosshair");
     this.homePanel = document.getElementById("homePanel");
@@ -865,6 +868,8 @@ class Game {
     this.characterNameplate = document.getElementById("characterNameplate");
     this.homeSensitivitySlider = document.getElementById("homeSensitivitySlider");
     this.homeSensitivityValue = document.getElementById("homeSensitivityValue");
+    this.homeScopeSensitivitySlider = document.getElementById("homeScopeSensitivitySlider");
+    this.homeScopeSensitivityValue = document.getElementById("homeScopeSensitivityValue");
     this.keybindList = document.getElementById("keybindList");
     this.lobbyCodeBox = document.getElementById("lobbyCodeBox");
     this.createdLobbyCode = document.getElementById("createdLobbyCode");
@@ -944,6 +949,12 @@ class Game {
     });
     this.homeSensitivitySlider.addEventListener("input", () => {
       this.setSensitivity(Number(this.homeSensitivitySlider.value), this.homeSensitivitySlider);
+    });
+    this.scopeSensitivitySlider.addEventListener("input", () => {
+      this.setScopeSensitivity(Number(this.scopeSensitivitySlider.value), this.scopeSensitivitySlider);
+    });
+    this.homeScopeSensitivitySlider.addEventListener("input", () => {
+      this.setScopeSensitivity(Number(this.homeScopeSensitivitySlider.value), this.homeScopeSensitivitySlider);
     });
     this.usernameInput.addEventListener("input", () => {
       this.updateUsernamePreview();
@@ -1433,7 +1444,8 @@ class Game {
 
       const movementX = clamp(event.movementX, -MAX_MOUSE_DELTA, MAX_MOUSE_DELTA);
       const movementY = clamp(event.movementY, -MAX_MOUSE_DELTA, MAX_MOUSE_DELTA);
-      const sensitivity = BASE_MOUSE_SENSITIVITY * this.sensitivityMultiplier;
+      const scopedSniper = this.currentWeaponKey === "sniper" && this.rightMouseDown;
+      const sensitivity = BASE_MOUSE_SENSITIVITY * this.sensitivityMultiplier * (scopedSniper ? this.scopeSensitivityMultiplier : 1);
       this.player.yaw -= movementX * sensitivity;
       this.player.pitch -= movementY * sensitivity;
       this.player.pitch = clamp(this.player.pitch, -1.35, 1.35);
@@ -1733,6 +1745,7 @@ class Game {
       gameTitle: this.gameNameInput.value.trim() || "Oval Arena FPS",
       username: this.usernameInput.value.trim() || "Player",
       sensitivityMultiplier: this.sensitivityMultiplier,
+      scopeSensitivityMultiplier: this.scopeSensitivityMultiplier,
       keybinds: this.keybinds
     };
     localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
@@ -1755,6 +1768,9 @@ class Game {
     if (typeof saved.username === "string") this.username = saved.username.slice(0, 16) || "Player";
     if (Number.isFinite(saved.sensitivityMultiplier)) {
       this.sensitivityMultiplier = clamp(saved.sensitivityMultiplier, 0.5, 2.5);
+    }
+    if (Number.isFinite(saved.scopeSensitivityMultiplier)) {
+      this.scopeSensitivityMultiplier = clamp(saved.scopeSensitivityMultiplier, 0.2, 2);
     }
     if (saved.keybinds && typeof saved.keybinds === "object") {
       this.keybinds = { ...defaultKeybinds, ...saved.keybinds };
@@ -1795,6 +1811,7 @@ class Game {
     this.usernameInput.value = this.username;
     document.title = this.gameTitle;
     this.setSensitivity(this.sensitivityMultiplier, null, false);
+    this.setScopeSensitivity(this.scopeSensitivityMultiplier, null, false);
   }
 
   updateUsernamePreview() {
@@ -1930,6 +1947,16 @@ class Game {
     this.homeSensitivityValue.textContent = text;
     if (source !== this.sensitivitySlider) this.sensitivitySlider.value = this.sensitivityMultiplier;
     if (source !== this.homeSensitivitySlider) this.homeSensitivitySlider.value = this.sensitivityMultiplier;
+    if (shouldSave) this.saveSettings();
+  }
+
+  setScopeSensitivity(value, source = null, shouldSave = true) {
+    this.scopeSensitivityMultiplier = clamp(value, 0.2, 2);
+    const text = `${this.scopeSensitivityMultiplier.toFixed(2)}x`;
+    this.scopeSensitivityValue.textContent = text;
+    this.homeScopeSensitivityValue.textContent = text;
+    if (source !== this.scopeSensitivitySlider) this.scopeSensitivitySlider.value = this.scopeSensitivityMultiplier;
+    if (source !== this.homeScopeSensitivitySlider) this.homeScopeSensitivitySlider.value = this.scopeSensitivityMultiplier;
     if (shouldSave) this.saveSettings();
   }
 
