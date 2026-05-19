@@ -1251,8 +1251,8 @@ class Game {
       [12.65, -8.5, 3.5, 3.8, STEP_BOX_HEIGHT, "small"],
       [12.5, 9.8, 4.2, 4.2, BIG_BOX_HEIGHT, "big"],
       [15.1, 9.8, 3.6, 3.8, STEP_BOX_HEIGHT, "small"],
-      [-1.5, -11.8, 5.0, 3.0, BIG_BOX_HEIGHT, "big"],
-      [-1.5, 12.0, 5.0, 3.0, BIG_BOX_HEIGHT, "big"]
+      [-1.5, -11.8, 7.0, 4.4, BIG_BOX_HEIGHT, "big"],
+      [-1.5, 12.0, 7.0, 4.4, BIG_BOX_HEIGHT, "big"]
     ];
 
     for (const item of layouts) {
