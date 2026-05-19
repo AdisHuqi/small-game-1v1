@@ -880,15 +880,10 @@ class Game {
       event.preventDefault();
       this.showHomeSettings(false);
     });
-    restartButton.addEventListener("pointerdown", (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      window.location.reload();
-    });
     restartButton.addEventListener("click", (event) => {
       event.preventDefault();
       event.stopPropagation();
-      window.location.reload();
+      this.restartMatch();
     });
     this.inventoryEl.addEventListener("pointerdown", (event) => event.stopPropagation());
     this.inventoryEl.addEventListener("click", (event) => {
@@ -1569,6 +1564,34 @@ class Game {
     this.createWorld();
     this.countdownEl.textContent = "4";
     this.setOverlayMode("lobby");
+  }
+
+  restartMatch() {
+    const restartTraining = this.trainingMode;
+    if (this.multiplayerMode) {
+      this.leaveGame();
+      return;
+    }
+
+    this.started = false;
+    this.paused = false;
+    this.gameOver = false;
+    this.trainingMode = restartTraining;
+    this.countdownActive = true;
+    this.countdownTime = 4;
+    this.mouseDown = false;
+    this.rightMouseDown = false;
+    this.singleShotQueued = false;
+    this.reloadTimer = 0;
+    this.reloadWeaponKey = null;
+    this.keys.clear();
+    this.gameOverOverlay.classList.add("hidden");
+    this.inventoryOpen = false;
+    this.inventoryEl.classList.add("hidden");
+    if (document.pointerLockElement === this.canvas) document.exitPointerLock();
+    this.createWorld();
+    this.countdownEl.textContent = "4";
+    this.start();
   }
 
   setSensitivity(value, source = null, shouldSave = true) {
