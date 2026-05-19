@@ -37,7 +37,9 @@ const SPRINT_REGEN_PER_SECOND = 22;
 const SPRINT_MIN_RESTART = 10;
 const SETTINGS_STORAGE_KEY = "ovalArenaFpsSettings";
 const PROFILE_ID_STORAGE_KEY = "ovalArenaFpsProfileId";
-const MULTIPLAYER_SYNC_INTERVAL = 0.07;
+const MULTIPLAYER_SYNC_INTERVAL = 0.045;
+const REMOTE_INTERPOLATION_SPEED = 16;
+const REMOTE_TELEPORT_DISTANCE = 8;
 
 const defaultKeybinds = {
   forward: "KeyW",
@@ -749,6 +751,7 @@ class Game {
     this.processedMultiplayerEvents = new Set();
     this.remotePlayer = null;
     this.remotePlayerId = null;
+    this.remoteTargetState = null;
     this.overlayMode = "lobby";
     this.settingsReturnMode = "lobby";
     this.keybinds = { ...defaultKeybinds };
@@ -977,18 +980,26 @@ class Game {
     if (this.trainingMode) {
       this.npc = null;
       this.remotePlayer = null;
+      this.remoteTargetState = null;
       this.trainingBots = this.createTrainingBots();
       this.players = [this.player, ...this.trainingBots];
     } else if (this.multiplayerMode) {
       this.npc = null;
       this.trainingBots = [];
       this.remotePlayer = new Player(this, "Friend", new THREE.Vector3(remoteX, 0, 0), 0xd95b55, false);
+      this.remoteTargetState = {
+        position: this.remotePlayer.position.clone(),
+        floorY: this.remotePlayer.floorY,
+        yaw: this.remotePlayer.yaw,
+        pitch: this.remotePlayer.pitch
+      };
       this.remotePlayer.alive = false;
       this.remotePlayer.updateMesh();
       this.players = [this.player, this.remotePlayer];
     } else {
       this.trainingBots = [];
       this.remotePlayer = null;
+      this.remoteTargetState = null;
       this.npc = new NPC(this, new THREE.Vector3(29, 0, 0));
       this.players = [this.player, this.npc];
     }
@@ -1883,22 +1894,46 @@ class Game {
       this.remotePlayer.alive = remote.alive !== false && this.remotePlayer.hp > 0;
       this.remotePlayer.healthBar.visible = this.remotePlayer.alive;
       if (remote.state) {
-        this.remotePlayer.position.set(remote.state.x ?? this.remotePlayer.position.x, 0, remote.state.z ?? this.remotePlayer.position.z);
-        this.remotePlayer.floorY = remote.state.y ?? this.remotePlayer.floorY;
-        this.remotePlayer.yaw = remote.state.yaw ?? this.remotePlayer.yaw;
-        this.remotePlayer.pitch = remote.state.pitch ?? this.remotePlayer.pitch;
+        this.remoteTargetState = {
+          position: new THREE.Vector3(
+            remote.state.x ?? this.remotePlayer.position.x,
+            0,
+            remote.state.z ?? this.remotePlayer.position.z
+          ),
+          floorY: remote.state.y ?? this.remotePlayer.floorY,
+          yaw: remote.state.yaw ?? this.remotePlayer.yaw,
+          pitch: remote.state.pitch ?? this.remotePlayer.pitch
+        };
         this.remotePlayer.weaponConfig = weaponConfigs[remote.state.weaponKey] || rifleConfig;
         this.remotePlayer.fireRate = this.remotePlayer.weaponConfig.fireRate;
         this.remotePlayer.isCrouching = Boolean(remote.state.crouching);
         this.remotePlayer.isMoving = Boolean(remote.state.moving);
       }
-      this.remotePlayer.updateMesh();
       if (!this.remotePlayer.alive && !this.gameOver) this.endGame("You won");
     }
 
     this.processMultiplayerEvents(lobby.events || []);
     if (!remote && this.started) this.pauseStatus.textContent = `Waiting for friend: ${lobby.id}`;
     if (remote && this.pauseStatus.textContent.startsWith("Waiting for friend")) this.pauseStatus.textContent = "";
+  }
+
+  updateRemoteInterpolation(delta) {
+    if (!this.remotePlayer || !this.remoteTargetState) return;
+    const target = this.remoteTargetState;
+    const distance = this.remotePlayer.position.distanceTo(target.position);
+    if (distance > REMOTE_TELEPORT_DISTANCE) {
+      this.remotePlayer.position.copy(target.position);
+      this.remotePlayer.floorY = target.floorY;
+      this.remotePlayer.yaw = target.yaw;
+      this.remotePlayer.pitch = target.pitch;
+      return;
+    }
+
+    const t = 1 - Math.exp(-REMOTE_INTERPOLATION_SPEED * delta);
+    this.remotePlayer.position.lerp(target.position, t);
+    this.remotePlayer.floorY = THREE.MathUtils.lerp(this.remotePlayer.floorY, target.floorY, t);
+    this.remotePlayer.yaw += Math.atan2(Math.sin(target.yaw - this.remotePlayer.yaw), Math.cos(target.yaw - this.remotePlayer.yaw)) * t;
+    this.remotePlayer.pitch = THREE.MathUtils.lerp(this.remotePlayer.pitch, target.pitch, t);
   }
 
   processMultiplayerEvents(events) {
@@ -2327,6 +2362,7 @@ class Game {
       this.updateBullets(delta);
       this.updateReload(delta);
       this.updateMultiplayer(delta);
+      this.updateRemoteInterpolation(delta);
 
       for (const player of this.players) player.update(delta);
       this.updateFloaters(delta);
