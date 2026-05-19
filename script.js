@@ -1238,9 +1238,9 @@ class Game {
     const isSniper = key === "sniper";
     const isSheriff = !isSniper;
     const metal = new THREE.MeshStandardMaterial({
-      color: isSniper ? 0x151515 : 0x111217,
-      roughness: isSniper ? 0.45 : 0.28,
-      metalness: isSniper ? 0.1 : 0.65
+      color: 0x111217,
+      roughness: isSniper ? 0.32 : 0.28,
+      metalness: isSniper ? 0.5 : 0.65
     });
     const dark = new THREE.MeshStandardMaterial({ color: 0x050505, roughness: 0.35 });
     const wood = new THREE.MeshStandardMaterial({
@@ -1251,54 +1251,54 @@ class Game {
     const glow = new THREE.MeshBasicMaterial({ color: 0xb56bff });
     const whiteGlow = new THREE.MeshBasicMaterial({ color: 0xf3eeff });
     const body = new THREE.Mesh(
-      new THREE.BoxGeometry(isSniper ? 0.24 : 0.28, isSniper ? 0.16 : 0.22, isSniper ? 1.35 : 0.48),
+      new THREE.BoxGeometry(isSniper ? 0.24 : 0.22, isSniper ? 0.16 : 0.18, isSniper ? 1.35 : 0.36),
       metal
     );
     const barrel = new THREE.Mesh(
-      new THREE.CylinderGeometry(isSniper ? 0.028 : 0.04, isSniper ? 0.028 : 0.04, isSniper ? 1.35 : 0.58, 12),
+      new THREE.CylinderGeometry(isSniper ? 0.028 : 0.03, isSniper ? 0.028 : 0.03, isSniper ? 1.35 : 0.34, 12),
       dark
     );
     barrel.rotation.x = Math.PI / 2;
-    barrel.position.set(0, 0.03, isSniper ? -1.12 : -0.48);
+    barrel.position.set(0, 0.03, isSniper ? -1.12 : -0.34);
 
     const stock = new THREE.Mesh(
-      new THREE.BoxGeometry(isSniper ? 0.32 : 0.2, isSniper ? 0.16 : 0.42, isSniper ? 0.48 : 0.16),
+      new THREE.BoxGeometry(isSniper ? 0.32 : 0.16, isSniper ? 0.16 : 0.34, isSniper ? 0.48 : 0.12),
       wood
     );
-    stock.position.set(0.03, isSniper ? -0.02 : -0.34, isSniper ? 0.78 : 0.1);
+    stock.position.set(0.03, isSniper ? -0.02 : -0.27, isSniper ? 0.78 : 0.08);
     if (isSheriff) stock.rotation.x = -0.42;
 
     const mag = new THREE.Mesh(
-      new THREE.BoxGeometry(isSniper ? 0.14 : 0.15, isSniper ? 0.2 : 0.2, isSniper ? 0.16 : 0.12),
+      new THREE.BoxGeometry(isSniper ? 0.14 : 0.12, isSniper ? 0.2 : 0.16, isSniper ? 0.16 : 0.1),
       new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.5 })
     );
-    mag.position.set(0, isSniper ? -0.24 : -0.16, isSniper ? -0.08 : 0.03);
+    mag.position.set(0, isSniper ? -0.24 : -0.13, isSniper ? -0.08 : 0.02);
     mag.rotation.x = -0.22;
 
     this.weaponParts.add(body, barrel, stock, mag);
 
     if (isSheriff) {
-      const topBlade = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.055, 0.72), metal);
-      topBlade.position.set(0, 0.18, -0.18);
+      const topBlade = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.045, 0.48), metal);
+      topBlade.position.set(0, 0.15, -0.12);
       topBlade.rotation.x = 0.12;
 
-      const sideCore = new THREE.Mesh(new THREE.BoxGeometry(0.31, 0.075, 0.56), whiteGlow);
-      sideCore.position.set(0, 0.045, -0.17);
+      const sideCore = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.055, 0.34), whiteGlow);
+      sideCore.position.set(0, 0.04, -0.11);
 
-      const upperGlow = new THREE.Mesh(new THREE.BoxGeometry(0.33, 0.035, 0.48), glow);
-      upperGlow.position.set(0, 0.145, -0.22);
+      const upperGlow = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.026, 0.32), glow);
+      upperGlow.position.set(0, 0.12, -0.15);
 
-      const chamberGlowA = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.035, 0.11), glow);
-      chamberGlowA.position.set(0, 0.035, 0.12);
+      const chamberGlowA = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.028, 0.08), glow);
+      chamberGlowA.position.set(0, 0.035, 0.08);
       const chamberGlowB = chamberGlowA.clone();
-      chamberGlowB.position.z = -0.03;
+      chamberGlowB.position.z = -0.025;
 
       const crystalA = new THREE.Mesh(
         new THREE.OctahedronGeometry(0.1, 0),
         new THREE.MeshBasicMaterial({ color: 0x7d35ff, transparent: true, opacity: 0.72 })
       );
-      crystalA.scale.set(1.7, 0.58, 0.8);
-      crystalA.position.set(0.19, 0.03, 0.05);
+      crystalA.scale.set(1.25, 0.42, 0.62);
+      crystalA.position.set(0.145, 0.03, 0.035);
       crystalA.rotation.set(0.3, 0.2, 0.1);
 
       const crystalB = crystalA.clone();
@@ -1310,12 +1310,30 @@ class Game {
         new THREE.MeshBasicMaterial({ color: 0xd7b8ff, transparent: true, opacity: 0 })
       );
       this.muzzleFlash.rotation.x = -Math.PI / 2;
-      this.muzzleFlash.position.set(0, 0.03, -0.82);
+      this.muzzleFlash.position.set(0, 0.03, -0.54);
 
       this.weaponParts.add(topBlade, sideCore, upperGlow, chamberGlowA, chamberGlowB, crystalA, crystalB, this.muzzleFlash);
     }
 
     if (isSniper) {
+      const sniperCore = new THREE.Mesh(new THREE.BoxGeometry(0.27, 0.05, 0.96), whiteGlow);
+      sniperCore.position.set(0, 0.055, -0.36);
+      const sniperRail = new THREE.Mesh(new THREE.BoxGeometry(0.29, 0.035, 0.9), glow);
+      sniperRail.position.set(0, 0.155, -0.4);
+      const sniperCrystal = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.13, 0),
+        new THREE.MeshBasicMaterial({ color: 0x7d35ff, transparent: true, opacity: 0.72 })
+      );
+      sniperCrystal.scale.set(1.8, 0.45, 0.8);
+      sniperCrystal.position.set(0, 0.01, 0.18);
+      this.muzzleFlash = new THREE.Mesh(
+        new THREE.ConeGeometry(0.16, 0.62, 7),
+        new THREE.MeshBasicMaterial({ color: 0xd7b8ff, transparent: true, opacity: 0 })
+      );
+      this.muzzleFlash.rotation.x = -Math.PI / 2;
+      this.muzzleFlash.position.set(0, 0.02, -1.85);
+      this.weaponParts.add(sniperCore, sniperRail, sniperCrystal, this.muzzleFlash);
+
       const scope = new THREE.Mesh(
         new THREE.CylinderGeometry(0.075, 0.075, 0.5, 16),
         new THREE.MeshStandardMaterial({ color: 0x090909, roughness: 0.25 })
@@ -2430,8 +2448,10 @@ class Game {
   kickWeapon(key = this.currentWeaponKey) {
     if (!this.weapon) return;
     if (key === "sniper") {
+      this.weaponPulseTimer = SHERIFF_PULSE_TIME * 1.35;
       this.weapon.position.z = -0.54;
       this.weapon.rotation.x = -0.16;
+      this.playSniperShotSound();
       return;
     }
     this.weaponPulseTimer = SHERIFF_PULSE_TIME;
@@ -2504,6 +2524,59 @@ class Game {
       const noiseGain = ctx.createGain();
       noiseGain.gain.setValueAtTime(0.22, now);
       noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+      noise.connect(filter).connect(noiseGain).connect(master);
+      noise.start(now);
+    } catch {
+      // Audio is optional; some browsers block it until a user gesture.
+    }
+  }
+
+  playSniperShotSound() {
+    try {
+      this.audioContext ||= new (window.AudioContext || window.webkitAudioContext)();
+      const ctx = this.audioContext;
+      if (ctx.state === "suspended") ctx.resume();
+      const now = ctx.currentTime;
+
+      const master = ctx.createGain();
+      master.gain.setValueAtTime(0.42, now);
+      master.gain.exponentialRampToValueAtTime(0.001, now + 0.62);
+      master.connect(ctx.destination);
+
+      const boom = ctx.createOscillator();
+      boom.type = "square";
+      boom.frequency.setValueAtTime(78, now);
+      boom.frequency.exponentialRampToValueAtTime(32, now + 0.28);
+      const boomGain = ctx.createGain();
+      boomGain.gain.setValueAtTime(0.55, now);
+      boomGain.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+      boom.connect(boomGain).connect(master);
+      boom.start(now);
+      boom.stop(now + 0.38);
+
+      const crack = ctx.createOscillator();
+      crack.type = "sawtooth";
+      crack.frequency.setValueAtTime(1400, now);
+      crack.frequency.exponentialRampToValueAtTime(180, now + 0.16);
+      const crackGain = ctx.createGain();
+      crackGain.gain.setValueAtTime(0.34, now);
+      crackGain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+      crack.connect(crackGain).connect(master);
+      crack.start(now);
+      crack.stop(now + 0.22);
+
+      const noiseBuffer = ctx.createBuffer(1, ctx.sampleRate * 0.18, ctx.sampleRate);
+      const data = noiseBuffer.getChannelData(0);
+      for (let i = 0; i < data.length; i++) data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / data.length, 1.6);
+      const noise = ctx.createBufferSource();
+      noise.buffer = noiseBuffer;
+      const filter = ctx.createBiquadFilter();
+      filter.type = "bandpass";
+      filter.frequency.value = 520;
+      filter.Q.value = 0.8;
+      const noiseGain = ctx.createGain();
+      noiseGain.gain.setValueAtTime(0.32, now);
+      noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
       noise.connect(filter).connect(noiseGain).connect(master);
       noise.start(now);
     } catch {
