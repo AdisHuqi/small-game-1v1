@@ -802,6 +802,9 @@ class Game {
     this.ammo = {};
     this.reloadTimer = 0;
     this.reloadWeaponKey = null;
+    this.audioContext = null;
+    this.weaponPulseTimer = 0;
+    this.muzzleFlash = null;
 
     this.solidMeshes = [];
     this.hitMeshes = [];
@@ -1223,12 +1226,23 @@ class Game {
       child.geometry?.dispose();
       child.material?.dispose();
     }
+    this.muzzleFlash = null;
 
     const isSniper = key === "sniper";
     const isSheriff = !isSniper;
-    const metal = new THREE.MeshStandardMaterial({ color: isSniper ? 0x151515 : 0x202020, roughness: 0.45 });
+    const metal = new THREE.MeshStandardMaterial({
+      color: isSniper ? 0x151515 : 0x111217,
+      roughness: isSniper ? 0.45 : 0.28,
+      metalness: isSniper ? 0.1 : 0.65
+    });
     const dark = new THREE.MeshStandardMaterial({ color: 0x050505, roughness: 0.35 });
-    const wood = new THREE.MeshStandardMaterial({ color: isSniper ? 0x2d2218 : 0x5b351e, roughness: 0.65 });
+    const wood = new THREE.MeshStandardMaterial({
+      color: isSniper ? 0x2d2218 : 0x181922,
+      roughness: isSniper ? 0.65 : 0.34,
+      metalness: isSniper ? 0 : 0.45
+    });
+    const glow = new THREE.MeshBasicMaterial({ color: 0xb56bff });
+    const whiteGlow = new THREE.MeshBasicMaterial({ color: 0xf3eeff });
     const body = new THREE.Mesh(
       new THREE.BoxGeometry(isSniper ? 0.24 : 0.28, isSniper ? 0.16 : 0.22, isSniper ? 1.35 : 0.48),
       metal
@@ -1255,6 +1269,44 @@ class Game {
     mag.rotation.x = -0.22;
 
     this.weaponParts.add(body, barrel, stock, mag);
+
+    if (isSheriff) {
+      const topBlade = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.055, 0.72), metal);
+      topBlade.position.set(0, 0.18, -0.18);
+      topBlade.rotation.x = 0.12;
+
+      const sideCore = new THREE.Mesh(new THREE.BoxGeometry(0.31, 0.075, 0.56), whiteGlow);
+      sideCore.position.set(0, 0.045, -0.17);
+
+      const upperGlow = new THREE.Mesh(new THREE.BoxGeometry(0.33, 0.035, 0.48), glow);
+      upperGlow.position.set(0, 0.145, -0.22);
+
+      const chamberGlowA = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.035, 0.11), glow);
+      chamberGlowA.position.set(0, 0.035, 0.12);
+      const chamberGlowB = chamberGlowA.clone();
+      chamberGlowB.position.z = -0.03;
+
+      const crystalA = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.1, 0),
+        new THREE.MeshBasicMaterial({ color: 0x7d35ff, transparent: true, opacity: 0.72 })
+      );
+      crystalA.scale.set(1.7, 0.58, 0.8);
+      crystalA.position.set(0.19, 0.03, 0.05);
+      crystalA.rotation.set(0.3, 0.2, 0.1);
+
+      const crystalB = crystalA.clone();
+      crystalB.position.x = -0.19;
+      crystalB.rotation.z = -0.1;
+
+      this.muzzleFlash = new THREE.Mesh(
+        new THREE.ConeGeometry(0.12, 0.38, 6),
+        new THREE.MeshBasicMaterial({ color: 0xd7b8ff, transparent: true, opacity: 0 })
+      );
+      this.muzzleFlash.rotation.x = -Math.PI / 2;
+      this.muzzleFlash.position.set(0, 0.03, -0.82);
+
+      this.weaponParts.add(topBlade, sideCore, upperGlow, chamberGlowA, chamberGlowB, crystalA, crystalB, this.muzzleFlash);
+    }
 
     if (isSniper) {
       const scope = new THREE.Mesh(
@@ -2372,7 +2424,62 @@ class Game {
       this.weapon.rotation.x = -0.16;
       return;
     }
-    this.weapon.position.z = -0.42;
+    this.weaponPulseTimer = 0.18;
+    this.weapon.position.z = -0.32;
+    this.weapon.rotation.x = -0.18;
+    this.playSheriffShotSound();
+  }
+
+  playSheriffShotSound() {
+    try {
+      this.audioContext ||= new (window.AudioContext || window.webkitAudioContext)();
+      const ctx = this.audioContext;
+      if (ctx.state === "suspended") ctx.resume();
+      const now = ctx.currentTime;
+
+      const master = ctx.createGain();
+      master.gain.setValueAtTime(0.24, now);
+      master.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+      master.connect(ctx.destination);
+
+      const crack = ctx.createOscillator();
+      crack.type = "square";
+      crack.frequency.setValueAtTime(920, now);
+      crack.frequency.exponentialRampToValueAtTime(120, now + 0.12);
+      const crackGain = ctx.createGain();
+      crackGain.gain.setValueAtTime(0.42, now);
+      crackGain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+      crack.connect(crackGain).connect(master);
+      crack.start(now);
+      crack.stop(now + 0.13);
+
+      const hum = ctx.createOscillator();
+      hum.type = "sawtooth";
+      hum.frequency.setValueAtTime(180, now);
+      hum.frequency.exponentialRampToValueAtTime(58, now + 0.28);
+      const humGain = ctx.createGain();
+      humGain.gain.setValueAtTime(0.18, now);
+      humGain.gain.exponentialRampToValueAtTime(0.001, now + 0.32);
+      hum.connect(humGain).connect(master);
+      hum.start(now);
+      hum.stop(now + 0.34);
+
+      const noiseBuffer = ctx.createBuffer(1, ctx.sampleRate * 0.08, ctx.sampleRate);
+      const data = noiseBuffer.getChannelData(0);
+      for (let i = 0; i < data.length; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / data.length);
+      const noise = ctx.createBufferSource();
+      noise.buffer = noiseBuffer;
+      const filter = ctx.createBiquadFilter();
+      filter.type = "highpass";
+      filter.frequency.value = 900;
+      const noiseGain = ctx.createGain();
+      noiseGain.gain.setValueAtTime(0.22, now);
+      noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+      noise.connect(filter).connect(noiseGain).connect(master);
+      noise.start(now);
+    } catch {
+      // Audio is optional; some browsers block it until a user gesture.
+    }
   }
 
   spawnBullet(owner, position, direction, config = rifleConfig) {
@@ -2483,12 +2590,20 @@ class Game {
     this.floaters = this.floaters.filter((floater) => floater.userData.life > 0);
   }
 
-  updateCamera() {
+  updateCamera(delta = 0.016) {
     if (this.weapon) {
-      const targetZ = this.currentWeaponKey === "sniper" ? -0.86 : -0.72;
+      this.weaponPulseTimer = Math.max(0, this.weaponPulseTimer - delta);
+      const pulse = clamp(this.weaponPulseTimer / 0.18, 0, 1);
+      const targetZ = this.currentWeaponKey === "sniper" ? -0.86 : -0.52;
       this.weapon.position.z = THREE.MathUtils.lerp(this.weapon.position.z, targetZ, 0.18);
-      this.weapon.rotation.x = THREE.MathUtils.lerp(this.weapon.rotation.x, -0.04, 0.16);
+      this.weapon.rotation.x = THREE.MathUtils.lerp(this.weapon.rotation.x, this.currentWeaponKey === "sniper" ? -0.04 : -0.02, 0.16);
+      this.weapon.rotation.z = Math.sin(pulse * Math.PI) * 0.035;
       this.weapon.visible = !this.isScoped;
+      if (this.muzzleFlash) {
+        this.muzzleFlash.material.opacity = pulse * 0.9;
+        const scale = 1 + pulse * 1.6;
+        this.muzzleFlash.scale.set(scale, scale, scale);
+      }
     }
     const targetFov = this.isScoped ? SNIPER_CAMERA_FOV : DEFAULT_CAMERA_FOV;
     if (Math.abs(this.camera.fov - targetFov) > 0.01) {
@@ -2551,7 +2666,7 @@ class Game {
         }
       }
       this.updateFloaters(delta);
-      this.updateCamera();
+      this.updateCamera(delta);
       this.updateUI();
     } else {
       if (this.multiplayerMode && this.multiplayerLobby) this.updateMultiplayer(delta);
