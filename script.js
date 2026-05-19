@@ -37,9 +37,10 @@ const SPRINT_REGEN_PER_SECOND = 22;
 const SPRINT_MIN_RESTART = 10;
 const SETTINGS_STORAGE_KEY = "ovalArenaFpsSettings";
 const PROFILE_ID_STORAGE_KEY = "ovalArenaFpsProfileId";
-const MULTIPLAYER_SYNC_INTERVAL = 0.045;
-const REMOTE_INTERPOLATION_SPEED = 16;
-const REMOTE_TELEPORT_DISTANCE = 8;
+const MULTIPLAYER_SYNC_INTERVAL = 0.035;
+const REMOTE_INTERPOLATION_SPEED = 10;
+const REMOTE_TELEPORT_DISTANCE = 14;
+const REMOTE_EXTRAPOLATION_LIMIT = 0.18;
 
 const defaultKeybinds = {
   forward: "KeyW",
@@ -989,9 +990,12 @@ class Game {
       this.remotePlayer = new Player(this, "Friend", new THREE.Vector3(remoteX, 0, 0), 0xd95b55, false);
       this.remoteTargetState = {
         position: this.remotePlayer.position.clone(),
+        velocity: new THREE.Vector3(),
         floorY: this.remotePlayer.floorY,
+        verticalVelocity: 0,
         yaw: this.remotePlayer.yaw,
-        pitch: this.remotePlayer.pitch
+        pitch: this.remotePlayer.pitch,
+        receivedAt: performance.now()
       };
       this.remotePlayer.alive = false;
       this.remotePlayer.updateMesh();
@@ -1843,6 +1847,10 @@ class Game {
       z: this.player.position.z,
       yaw: this.player.yaw,
       pitch: this.player.pitch,
+      vx: this.player.velocity.x,
+      vz: this.player.velocity.z,
+      vy: this.player.verticalVelocity,
+      grounded: this.player.grounded,
       weaponKey: this.currentWeaponKey,
       crouching: this.player.isCrouching,
       moving: this.player.isMoving
@@ -1900,9 +1908,13 @@ class Game {
             0,
             remote.state.z ?? this.remotePlayer.position.z
           ),
+          velocity: new THREE.Vector3(Number(remote.state.vx) || 0, 0, Number(remote.state.vz) || 0),
           floorY: remote.state.y ?? this.remotePlayer.floorY,
+          verticalVelocity: Number(remote.state.vy) || 0,
+          grounded: Boolean(remote.state.grounded),
           yaw: remote.state.yaw ?? this.remotePlayer.yaw,
-          pitch: remote.state.pitch ?? this.remotePlayer.pitch
+          pitch: remote.state.pitch ?? this.remotePlayer.pitch,
+          receivedAt: performance.now()
         };
         this.remotePlayer.weaponConfig = weaponConfigs[remote.state.weaponKey] || rifleConfig;
         this.remotePlayer.fireRate = this.remotePlayer.weaponConfig.fireRate;
@@ -1920,18 +1932,21 @@ class Game {
   updateRemoteInterpolation(delta) {
     if (!this.remotePlayer || !this.remoteTargetState) return;
     const target = this.remoteTargetState;
-    const distance = this.remotePlayer.position.distanceTo(target.position);
+    const age = Math.min((performance.now() - target.receivedAt) / 1000, REMOTE_EXTRAPOLATION_LIMIT);
+    const predictedPosition = target.position.clone().addScaledVector(target.velocity, age);
+    const predictedFloorY = target.grounded ? target.floorY : target.floorY + target.verticalVelocity * age;
+    const distance = this.remotePlayer.position.distanceTo(predictedPosition);
     if (distance > REMOTE_TELEPORT_DISTANCE) {
-      this.remotePlayer.position.copy(target.position);
-      this.remotePlayer.floorY = target.floorY;
+      this.remotePlayer.position.copy(predictedPosition);
+      this.remotePlayer.floorY = predictedFloorY;
       this.remotePlayer.yaw = target.yaw;
       this.remotePlayer.pitch = target.pitch;
       return;
     }
 
     const t = 1 - Math.exp(-REMOTE_INTERPOLATION_SPEED * delta);
-    this.remotePlayer.position.lerp(target.position, t);
-    this.remotePlayer.floorY = THREE.MathUtils.lerp(this.remotePlayer.floorY, target.floorY, t);
+    this.remotePlayer.position.lerp(predictedPosition, t);
+    this.remotePlayer.floorY = THREE.MathUtils.lerp(this.remotePlayer.floorY, predictedFloorY, t);
     this.remotePlayer.yaw += Math.atan2(Math.sin(target.yaw - this.remotePlayer.yaw), Math.cos(target.yaw - this.remotePlayer.yaw)) * t;
     this.remotePlayer.pitch = THREE.MathUtils.lerp(this.remotePlayer.pitch, target.pitch, t);
   }
@@ -2364,7 +2379,14 @@ class Game {
       this.updateMultiplayer(delta);
       this.updateRemoteInterpolation(delta);
 
-      for (const player of this.players) player.update(delta);
+      for (const player of this.players) {
+        if (this.multiplayerMode && player === this.remotePlayer) {
+          player.fireCooldown = Math.max(0, player.fireCooldown - delta);
+          player.updateMesh();
+        } else {
+          player.update(delta);
+        }
+      }
       this.updateFloaters(delta);
       this.updateCamera();
       this.updateUI();
