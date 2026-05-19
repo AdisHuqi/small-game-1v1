@@ -609,7 +609,7 @@ class Player {
     if (this.hp <= 0) {
       this.alive = false;
       if (this.game.trainingMode && this !== this.game.player) return;
-      this.game.endGame(source === this.game.player ? "You won" : "You died");
+      this.game.endGame(source === this.game.player ? "You won" : "You lost");
     }
   }
 
@@ -1496,6 +1496,7 @@ class Game {
 
     if (message.type === "lobbyUpdate" && message.lobby) this.applyMultiplayerLobby(message.lobby);
     if (message.type === "lobbyReset" && message.lobby) this.resetLocalMultiplayerRound(message.lobby);
+    if (message.type === "restartVote") this.showRestartVoteStatus(message);
     if (message.type === "shot" && message.event) this.processMultiplayerEvents([message.event]);
     if (message.type === "error" && !message.requestId) {
       this.pauseStatus.textContent = message.error || "Multiplayer error";
@@ -1727,6 +1728,10 @@ class Game {
         lobbyId: this.multiplayerLobby.id,
         playerId: this.multiplayerPlayerId
       });
+      if (data.type === "restartPending") {
+        this.showRestartVoteStatus(data);
+        return;
+      }
       this.resetLocalMultiplayerRound(data.lobby);
     } catch (error) {
       this.winnerText.textContent = error.message || "Could not restart lobby";
@@ -1756,6 +1761,12 @@ class Game {
     this.createWorld();
     this.countdownEl.textContent = "4";
     this.start();
+  }
+
+  showRestartVoteStatus(message) {
+    const ready = message.ready ?? message.lobby?.restartVotes?.length ?? 1;
+    const needed = message.needed ?? Math.max(1, message.lobby?.players?.length ?? 2);
+    if (this.gameOver) this.winnerText.textContent = `Waiting for restart ${ready} / ${needed}`;
   }
 
   setSensitivity(value, source = null, shouldSave = true) {
@@ -1971,7 +1982,7 @@ class Game {
     if (me && me.hp !== this.player.hp) {
       this.player.hp = clamp(me.hp, 0, MAX_HP);
       this.player.alive = this.player.hp > 0;
-      if (!this.player.alive && !this.gameOver) this.endGame("You died");
+      if (!this.player.alive && !this.gameOver) this.endGame("You lost");
     }
 
     if (remote && this.remotePlayer) {

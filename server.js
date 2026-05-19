@@ -117,6 +117,7 @@ function publicLobby(lobby) {
     name: lobby.name,
     hostPlayerId: lobby.hostPlayerId,
     round: lobby.round || 1,
+    restartVotes: Object.keys(lobby.restartVotes || {}),
     players: Object.values(lobby.players || {}),
     events: lobby.events || [],
     createdAt: lobby.createdAt
@@ -139,6 +140,7 @@ function prepareLobby(lobby) {
   lobby.players ||= {};
   lobby.events ||= [];
   lobby.round ||= 1;
+  lobby.restartVotes ||= {};
   return lobby;
 }
 
@@ -151,6 +153,7 @@ function createLobby(db, body) {
     hostProfileId: String(body.hostProfileId || ""),
     hostPlayerId: player.id,
     round: 1,
+    restartVotes: {},
     players: { [player.id]: player },
     events: [],
     createdAt: new Date().toISOString()
@@ -179,12 +182,26 @@ function joinLobby(lobby, body) {
 function resetLobby(lobby) {
   lobby.round += 1;
   lobby.events = [];
+  lobby.restartVotes = {};
   for (const lobbyPlayer of Object.values(lobby.players)) {
     lobbyPlayer.hp = 150;
     lobbyPlayer.alive = true;
     lobbyPlayer.state = null;
     lobbyPlayer.lastSeen = Date.now();
   }
+}
+
+function voteRestart(lobby, playerId) {
+  lobby.restartVotes ||= {};
+  lobby.restartVotes[playerId] = Date.now();
+  const playerIds = Object.keys(lobby.players || {});
+  const needed = Math.max(1, playerIds.length);
+  const ready = playerIds.filter((id) => lobby.restartVotes[id]).length;
+  if (ready >= needed) {
+    resetLobby(lobby);
+    return { reset: true, ready, needed };
+  }
+  return { reset: false, ready, needed };
 }
 
 async function handleApi(req, res, url) {
@@ -217,6 +234,7 @@ async function handleApi(req, res, url) {
       hostProfileId: String(body.hostProfileId || ""),
       hostPlayerId: player.id,
       round: 1,
+      restartVotes: {},
       players: { [player.id]: player },
       events: [],
       createdAt: new Date().toISOString()
@@ -236,6 +254,7 @@ async function handleApi(req, res, url) {
     lobby.players ||= {};
     lobby.events ||= [];
     lobby.round ||= 1;
+    lobby.restartVotes ||= {};
 
     if (!action && req.method === "GET") {
       return sendJson(res, 200, { lobby: publicLobby(lobby) });
@@ -266,8 +285,6 @@ async function handleApi(req, res, url) {
       player.name = cleanPlayerName(body.playerName || body.name);
       player.lastSeen = Date.now();
       player.state = body.state && typeof body.state === "object" ? body.state : player.state;
-      if (typeof body.hp === "number") player.hp = Math.max(0, Math.min(150, body.hp));
-      player.alive = player.hp > 0;
       lobby.events = lobby.events.filter((event) => Date.now() - event.createdAt < 5000);
       writeDb(db);
       return sendJson(res, 200, { lobby: publicLobby(lobby) });
@@ -277,17 +294,10 @@ async function handleApi(req, res, url) {
       const body = await readBody(req);
       const player = lobby.players[String(body.playerId || "")];
       if (!player) return sendJson(res, 403, { error: "Player is not in this lobby" });
-      lobby.round += 1;
-      lobby.events = [];
-      for (const lobbyPlayer of Object.values(lobby.players)) {
-        lobbyPlayer.hp = 150;
-        lobbyPlayer.alive = true;
-        lobbyPlayer.state = null;
-        lobbyPlayer.lastSeen = Date.now();
-      }
+      const vote = voteRestart(lobby, player.id);
       writeDb(db);
-      console.log(`Reset lobby ${lobbyId} to round ${lobby.round}`);
-      return sendJson(res, 200, { lobby: publicLobby(lobby) });
+      if (vote.reset) console.log(`Reset lobby ${lobbyId} to round ${lobby.round}`);
+      return sendJson(res, 200, { lobby: publicLobby(lobby), reset: vote.reset, ready: vote.ready, needed: vote.needed });
     }
 
     if (action === "shot" && req.method === "POST") {
@@ -316,6 +326,7 @@ async function handleApi(req, res, url) {
       if (!source || !target) return sendJson(res, 403, { error: "Invalid damage players" });
       if (Number(body.round || 1) !== lobby.round) return sendJson(res, 200, { lobby: publicLobby(lobby), ignored: true });
       const amount = Math.max(0, Math.min(150, Number(body.amount) || 0));
+      if (!target.alive) return sendJson(res, 200, { lobby: publicLobby(lobby), ignored: true });
       target.hp = Math.max(0, target.hp - amount);
       target.alive = target.hp > 0;
       lobby.events.push({
@@ -416,8 +427,6 @@ wss.on("connection", (socket) => {
         player.name = cleanPlayerName(message.playerName || player.name);
         player.lastSeen = Date.now();
         player.state = message.state && typeof message.state === "object" ? message.state : player.state;
-        if (typeof message.hp === "number") player.hp = Math.max(0, Math.min(150, message.hp));
-        player.alive = player.hp > 0;
         lobby.events = lobby.events.filter((event) => Date.now() - event.createdAt < 5000);
         writeDb(db);
         return broadcastLobby(wss, lobby.id, { type: "lobbyUpdate", lobby: publicLobby(lobby) }, socket);
@@ -447,6 +456,7 @@ wss.on("connection", (socket) => {
         const target = lobby.players[String(message.targetPlayerId || "")];
         if (!source || !target) return sendSocket(socket, { type: "error", requestId, error: "Invalid damage players" });
         const amount = Math.max(0, Math.min(150, Number(message.amount) || 0));
+        if (!target.alive) return sendSocket(socket, { type: "lobbyUpdate", lobby: publicLobby(lobby) });
         target.hp = Math.max(0, target.hp - amount);
         target.alive = target.hp > 0;
         const event = {
@@ -465,10 +475,20 @@ wss.on("connection", (socket) => {
       }
 
       if (message.type === "resetRound") {
-        resetLobby(lobby);
+        const vote = voteRestart(lobby, player.id);
         writeDb(db);
-        console.log(`Reset lobby ${lobby.id} to round ${lobby.round} via WebSocket`);
-        return broadcastLobby(wss, lobby.id, { type: "lobbyReset", requestId, lobby: publicLobby(lobby) });
+        if (vote.reset) {
+          console.log(`Reset lobby ${lobby.id} to round ${lobby.round} via WebSocket`);
+          return broadcastLobby(wss, lobby.id, { type: "lobbyReset", requestId, lobby: publicLobby(lobby) });
+        }
+        broadcastLobby(wss, lobby.id, { type: "restartVote", lobby: publicLobby(lobby), ready: vote.ready, needed: vote.needed });
+        return sendSocket(socket, {
+          type: "restartPending",
+          requestId,
+          lobby: publicLobby(lobby),
+          ready: vote.ready,
+          needed: vote.needed
+        });
       }
     } catch (error) {
       sendSocket(socket, { type: "error", requestId: message?.requestId, error: error.message || "WebSocket server error" });
