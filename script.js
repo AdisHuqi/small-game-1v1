@@ -31,6 +31,7 @@ const BASE_MOUSE_SENSITIVITY = 0.0021;
 const MAX_MOUSE_DELTA = 80;
 const DEFAULT_CAMERA_FOV = 75;
 const SNIPER_CAMERA_FOV = 32;
+const COUNTDOWN_GATE_DEPTH = ARENA_RADIUS_Z * 2 + 2;
 const MAX_STAMINA = 100;
 const SPRINT_DRAIN_PER_SECOND = 34;
 const SPRINT_REGEN_PER_SECOND = 22;
@@ -221,6 +222,7 @@ class Wall {
     );
     this.mesh.position.copy(position);
     this.mesh.rotation.y = rotationY;
+    this.mesh.userData.size = size.clone();
     this.mesh.castShadow = !LOW_GRAPHICS_MODE;
     this.mesh.receiveShadow = !LOW_GRAPHICS_MODE;
     scene.add(this.mesh);
@@ -1196,7 +1198,7 @@ class Game {
     const gate = new Wall(
       this.scene,
       new THREE.Vector3(x, 1.35, z),
-      new THREE.Vector3(0.32, 2.7, 10.9),
+      new THREE.Vector3(0.32, 2.7, COUNTDOWN_GATE_DEPTH),
       0,
       color
     );
@@ -2510,9 +2512,10 @@ class Game {
 
     for (const gate of this.countdownGates) {
       if (!gate.visible) continue;
+      const gateSize = gate.userData.size || new THREE.Vector3(0.32, 2.7, COUNTDOWN_GATE_DEPTH);
       const dx = Math.abs(x - gate.position.x);
       const dz = Math.abs(z - gate.position.z);
-      if (dx < 0.45 + PLAYER_RADIUS && dz < 5.55 + PLAYER_RADIUS) return false;
+      if (dx < Math.max(0.45, gateSize.x / 2) + PLAYER_RADIUS && dz < gateSize.z / 2 + PLAYER_RADIUS) return false;
     }
 
     for (const box of this.boxes) {
