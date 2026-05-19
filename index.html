@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Oval Arena FPS</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <canvas id="gameCanvas"></canvas>
+
+  <div id="hud">
+    <div class="top-row">
+      <div class="panel">
+        <span class="label">Player HP</span>
+        <div class="hp-bar"><div id="playerHpFill"></div></div>
+        <span id="playerHpText">150 / 150</span>
+      </div>
+      <div class="panel stamina-panel">
+        <span class="label">Stamina</span>
+        <div class="stamina-bar"><div id="staminaFill"></div></div>
+        <span id="staminaText">100 / 100</span>
+      </div>
+
+      <div id="countdown">4</div>
+    </div>
+
+    <div id="crosshair">
+      <span></span>
+      <span></span>
+    </div>
+
+    <div id="status">
+      <span id="boostStatus"></span>
+      <span id="pauseStatus"></span>
+    </div>
+
+    <div id="help">
+      WASD move | Shift sprint | Space jump | Mouse aim | Left click shoot | Right click scope | R reload | 1 rifle | 2 sniper | I inventory | Esc pause
+    </div>
+
+    <div id="inventory" class="inventory hidden">
+      <div class="inventory-title">Inventory</div>
+      <div class="inventory-slots">
+        <div class="inventory-slot active" data-slot="rifle">
+          <span class="slot-key">1</span>
+          <span class="slot-name">Rifle</span>
+        </div>
+        <div class="inventory-slot" data-slot="sniper">
+          <span class="slot-key">2</span>
+          <span class="slot-name">Sniper</span>
+        </div>
+      </div>
+      <div class="settings-row">
+        <label for="sensitivitySlider">Sensitivity</label>
+        <div class="sensitivity-control">
+          <input id="sensitivitySlider" type="range" min="0.5" max="2.5" step="0.1" value="1" />
+          <span id="sensitivityValue">1.0x</span>
+        </div>
+      </div>
+    </div>
+
+    <div id="weaponHud">
+      <div class="weapon-row">
+        <span id="weaponName">Rifle</span>
+        <span id="weaponHint">1</span>
+        <span id="ammoText">25 | 5 mags</span>
+      </div>
+      <div id="reloadBar" class="weapon-bar hidden">
+        <span id="reloadFill"></span>
+        <b id="reloadLabel">Reloading</b>
+      </div>
+      <div id="shotCooldownBar" class="weapon-bar hidden">
+        <span id="shotCooldownFill"></span>
+        <b id="shotCooldownLabel">Shot ready</b>
+      </div>
+    </div>
+
+    <div id="scopeOverlay" class="hidden">
+      <div class="scope-ring"></div>
+      <div class="scope-line horizontal"></div>
+      <div class="scope-line vertical"></div>
+      <div class="scope-dot"></div>
+    </div>
+  </div>
+
+  <div id="startOverlay" class="overlay">
+    <div class="modal home-modal">
+      <div id="homePanel">
+        <div class="lobby-menu">
+          <input id="gameNameInput" class="game-title-input" value="Oval Arena FPS" maxlength="28" aria-label="Game name" />
+          <div class="home-actions">
+            <button id="startButton">Play</button>
+            <button id="multiplayerButton" class="secondary-button">Multiplayer</button>
+            <button id="trainingButton" class="secondary-button">Training</button>
+            <button id="settingsButton" class="secondary-button">Settings</button>
+          </div>
+        </div>
+        <div class="lobby-character">
+          <label class="username-field" for="usernameInput">
+            <span>Username</span>
+            <input id="usernameInput" value="Player" maxlength="16" aria-label="Username" />
+          </label>
+          <div id="characterNameplate" class="character-nameplate">Player</div>
+          <div class="character-stage" aria-hidden="true">
+            <div class="character-shadow"></div>
+            <div class="character-model">
+              <div class="char-head"></div>
+              <div class="char-body"></div>
+              <div class="char-arm char-arm-left"></div>
+              <div class="char-arm char-arm-right"></div>
+              <div class="char-leg char-leg-left"></div>
+              <div class="char-leg char-leg-right"></div>
+              <div class="char-gun">
+                <span class="gun-body"></span>
+                <span class="gun-barrel"></span>
+                <span class="gun-stock"></span>
+                <span class="gun-mag"></span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div id="pausePanel" class="hidden">
+        <h1>Paused</h1>
+        <div class="home-actions">
+          <button id="pauseSettingsButton" class="secondary-button">Settings</button>
+          <button id="leaveGameButton">Leave Game</button>
+        </div>
+      </div>
+      <div id="multiplayerPanel" class="hidden">
+        <h1>Multiplayer</h1>
+        <div id="lobbyCodeBox" class="lobby-code-box hidden">
+          <span>Lobby Code</span>
+          <strong id="createdLobbyCode">000000</strong>
+          <p>Give this code to your friend.</p>
+        </div>
+        <div class="multiplayer-actions">
+          <button id="createLobbyButton">Create Lobby</button>
+          <label class="join-code-field" for="joinCodeInput">
+            <span>Enter Lobby Code</span>
+            <input id="joinCodeInput" inputmode="numeric" maxlength="6" placeholder="123456" aria-label="Lobby code" />
+          </label>
+          <button id="joinLobbyButton" class="secondary-button">Join Lobby</button>
+          <button id="multiplayerBackButton" class="secondary-button">Back</button>
+        </div>
+        <p id="multiplayerStatus" class="multiplayer-status"></p>
+      </div>
+      <div id="settingsPanel" class="hidden">
+        <h1>Settings</h1>
+        <div class="settings-row home-settings-row">
+          <label for="homeSensitivitySlider">Sensitivity</label>
+          <div class="sensitivity-control">
+            <input id="homeSensitivitySlider" type="range" min="0.5" max="2.5" step="0.1" value="1" />
+            <span id="homeSensitivityValue">1.0x</span>
+          </div>
+        </div>
+        <div class="settings-row home-settings-row">
+          <label>Keybinds</label>
+          <div id="keybindList" class="keybind-list"></div>
+        </div>
+        <button id="backButton" class="secondary-button">Back</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="gameOverOverlay" class="overlay hidden">
+    <div class="modal">
+      <h1 id="winnerText">Game Over</h1>
+      <button id="restartButton">Restart</button>
+    </div>
+  </div>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.164.1/build/three.module.js"
+      }
+    }
+  </script>
+  <script type="module" src="script.js"></script>
+</body>
+</html>

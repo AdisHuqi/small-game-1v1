@@ -1,0 +1,2255 @@
+import * as THREE from "three";
+
+const MAX_HP = 150;
+const ARENA_RADIUS_X = 34;
+const ARENA_RADIUS_Z = 20;
+const PLAYER_RADIUS = 0.55;
+const PLAYER_HEIGHT = 1.9;
+const EYE_HEIGHT = 1.65;
+const CROUCH_EYE_HEIGHT = 1.0;
+const CROUCH_HEIGHT_SCALE = 0.62;
+const CROUCH_SPEED_MULTIPLIER = 0.52;
+const AIR_CROUCH_CONTROL_MULTIPLIER = 1.08;
+const CROUCH_JUMP_SPEED_BONUS = 0.7;
+const CROUCH_JUMP_LAND_TOLERANCE = 0.82;
+const CROUCH_STEP_TO_BIG_ASSIST = 0.45;
+const GROUND_ACCELERATION = 68;
+const AIR_ACCELERATION = 32;
+const GROUND_FRICTION = 8.5;
+const GROUND_STOP_SPEED = 4;
+const MAX_BHOP_SPEED = 17;
+const BOOST_TIME = 5;
+const STEP_BOX_HEIGHT = 0.85;
+const BIG_BOX_HEIGHT = 2.35;
+const GRAVITY = 18;
+const JUMP_SPEED = 8.0;
+const LOW_GRAPHICS_MODE = true;
+const RENDER_SCALE = 0.8;
+const BIG_BOX_LAND_TOLERANCE = 0.45;
+const STEP_TO_BIG_ASSIST = 0.85;
+const BASE_MOUSE_SENSITIVITY = 0.0021;
+const MAX_MOUSE_DELTA = 80;
+const DEFAULT_CAMERA_FOV = 75;
+const SNIPER_CAMERA_FOV = 32;
+const MAX_STAMINA = 100;
+const SPRINT_DRAIN_PER_SECOND = 34;
+const SPRINT_REGEN_PER_SECOND = 22;
+const SPRINT_MIN_RESTART = 10;
+const SETTINGS_STORAGE_KEY = "ovalArenaFpsSettings";
+const PROFILE_ID_STORAGE_KEY = "ovalArenaFpsProfileId";
+const MULTIPLAYER_SYNC_INTERVAL = 0.07;
+
+const defaultKeybinds = {
+  forward: "KeyW",
+  backward: "KeyS",
+  left: "KeyA",
+  right: "KeyD",
+  jump: "Space",
+  crouch: "ControlLeft",
+  sprint: "ShiftLeft",
+  reload: "KeyR",
+  inventory: "KeyI",
+  rifle: "Digit1",
+  sniper: "Digit2",
+  pause: "Escape"
+};
+
+const keybindLabels = {
+  forward: "Move Forward",
+  backward: "Move Back",
+  left: "Move Left",
+  right: "Move Right",
+  jump: "Jump",
+  crouch: "Crouch",
+  sprint: "Sprint",
+  reload: "Reload",
+  inventory: "Inventory",
+  rifle: "Rifle",
+  sniper: "Sniper",
+  pause: "Pause"
+};
+
+// Rifle settings are grouped here so the weapon is easy to tune later.
+const rifleConfig = {
+  key: "rifle",
+  name: "Rifle",
+  slot: "1",
+  bulletSpeed: 80,
+  bodyDamage: 30,
+  legDamage: 15,
+  headDamage: 150,
+  headshotInstantKill: true,
+  automatic: true,
+  fireRate: 0.12,
+  recoil: 0.016,
+  spread: 0.0015,
+  movingSpread: 0.012,
+  spraySpread: 0.004,
+  sprayRecoil: 0.004,
+  maxSprayPenalty: 1,
+  sprayBuild: 0.18,
+  sprayDecay: 2.4,
+  stillFirstShotAccuracy: true,
+  maxBulletDistance: 90,
+  bulletLifetime: 1.35,
+  magazineSize: 25,
+  spareMagazines: 5,
+  reloadTime: 1.45
+};
+
+const sniperConfig = {
+  key: "sniper",
+  name: "Sniper",
+  slot: "2",
+  bulletSpeed: 135,
+  bodyDamage: 140,
+  legDamage: 125,
+  headDamage: 999,
+  headshotInstantKill: true,
+  automatic: false,
+  fireRate: 1.05,
+  recoil: 0.11,
+  spread: 0.0015,
+  scopedSpread: 0,
+  maxBulletDistance: 160,
+  bulletLifetime: 1.3,
+  magazineSize: 5,
+  spareMagazines: 4,
+  reloadTime: 2.1
+};
+
+const weaponConfigs = {
+  rifle: rifleConfig,
+  sniper: sniperConfig
+};
+
+const npcRifleConfig = {
+  key: "npc-rifle",
+  name: "Rifle",
+  slot: "",
+  bulletSpeed: 55,
+  bodyDamage: 15,
+  legDamage: 8,
+  headDamage: 22,
+  headshotInstantKill: false,
+  automatic: true,
+  fireRate: 0.65,
+  recoil: 0,
+  spread: 0.16,
+  maxBulletDistance: 70,
+  bulletLifetime: 1.7
+};
+
+const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+
+function pointInsideOval(x, z, margin = 0) {
+  const rx = ARENA_RADIUS_X - margin;
+  const rz = ARENA_RADIUS_Z - margin;
+  return (x * x) / (rx * rx) + (z * z) / (rz * rz) <= 1;
+}
+
+function makeTextSprite(text, color = "#ffffff", size = 64) {
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 128;
+  const ctx = canvas.getContext("2d");
+  ctx.font = `800 ${size}px Arial`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.lineWidth = 8;
+  ctx.strokeStyle = "rgba(0, 0, 0, 0.85)";
+  ctx.strokeText(text, 128, 64);
+  ctx.fillStyle = color;
+  ctx.fillText(text, 128, 64);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  const material = new THREE.SpriteMaterial({
+    map: texture,
+    transparent: true,
+    depthWrite: false
+  });
+  const sprite = new THREE.Sprite(material);
+  sprite.scale.set(2.2, 1.1, 1);
+  sprite.userData.life = 1;
+  return sprite;
+}
+
+class Wall {
+  constructor(scene, position, size, rotationY = 0, color = 0x96a5b7) {
+    this.mesh = new THREE.Mesh(
+      new THREE.BoxGeometry(size.x, size.y, size.z),
+      new THREE.MeshStandardMaterial({
+        color,
+        roughness: 0.62,
+        metalness: 0.03
+      })
+    );
+    this.mesh.position.copy(position);
+    this.mesh.rotation.y = rotationY;
+    this.mesh.castShadow = !LOW_GRAPHICS_MODE;
+    this.mesh.receiveShadow = !LOW_GRAPHICS_MODE;
+    scene.add(this.mesh);
+  }
+}
+
+class Box {
+  constructor(scene, x, z, width, depth, height, type) {
+    this.type = type;
+    this.size = new THREE.Vector3(width, height, depth);
+    this.mesh = new THREE.Mesh(
+      new THREE.BoxGeometry(width, height, depth),
+      new THREE.MeshStandardMaterial({
+        color: type === "small" ? 0xffcc4d : 0x4a7cff,
+        roughness: 0.58,
+        metalness: 0.04
+      })
+    );
+    this.mesh.position.set(x, height / 2, z);
+    this.mesh.castShadow = !LOW_GRAPHICS_MODE;
+    this.mesh.receiveShadow = !LOW_GRAPHICS_MODE;
+    scene.add(this.mesh);
+  }
+
+  containsTop(x, z, padding = 0.15) {
+    return (
+      Math.abs(x - this.mesh.position.x) <= this.size.x / 2 + padding &&
+      Math.abs(z - this.mesh.position.z) <= this.size.z / 2 + padding
+    );
+  }
+
+  containsFootprint(x, z, radius = 0) {
+    return (
+      Math.abs(x - this.mesh.position.x) <= this.size.x / 2 + radius &&
+      Math.abs(z - this.mesh.position.z) <= this.size.z / 2 + radius
+    );
+  }
+
+  blocksAt(nextX, nextZ, radius, player) {
+    if (this.type === "small") return false;
+    if (!this.containsFootprint(nextX, nextZ, radius)) return false;
+
+    const isCurrentlyOnThisBox =
+      player.groundY >= this.size.y - 0.05 &&
+      this.containsFootprint(player.position.x, player.position.z, 0.06);
+
+    if (isCurrentlyOnThisBox) return false;
+
+    const landTolerance = player.isCrouching ? CROUCH_JUMP_LAND_TOLERANCE : BIG_BOX_LAND_TOLERANCE;
+    const highEnoughToLand = player.floorY >= this.size.y - landTolerance;
+    const cameFromSmallStep = player.groundY >= STEP_BOX_HEIGHT - 0.1 && player.floorY >= STEP_BOX_HEIGHT - 0.05;
+    const stepAssistHeight = player.isCrouching ? CROUCH_STEP_TO_BIG_ASSIST : STEP_BOX_HEIGHT - 0.12;
+    const assistedFromStep = cameFromSmallStep && player.floorY >= stepAssistHeight;
+
+    // Big boxes block side entry. You can only enter their footprint from a step
+    // or when your feet are high enough to land on the top.
+    return !highEnoughToLand && !assistedFromStep;
+  }
+}
+
+class SpeedBoost {
+  constructor(scene, x, z, rotationY) {
+    this.active = true;
+    this.mesh = new THREE.Group();
+    this.mesh.position.set(x, 0.035, z);
+    this.mesh.rotation.y = rotationY;
+
+    const base = new THREE.Mesh(
+      new THREE.BoxGeometry(4.2, 0.08, 2.0),
+      new THREE.MeshStandardMaterial({
+        color: 0x0e7d9c,
+        emissive: 0x14badc,
+        roughness: 0.45
+      })
+    );
+    const arrow = new THREE.Mesh(
+      new THREE.ConeGeometry(0.75, 1.6, 3),
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        emissive: 0x37e6ff
+      })
+    );
+    arrow.rotation.x = Math.PI / 2;
+    arrow.rotation.z = -Math.PI / 2;
+    arrow.position.x = 0.8;
+
+    this.mesh.add(base, arrow);
+    scene.add(this.mesh);
+  }
+
+  touches(player) {
+    const dx = player.position.x - this.mesh.position.x;
+    const dz = player.position.z - this.mesh.position.z;
+    return Math.hypot(dx, dz) < 2.4;
+  }
+}
+
+class HealItem {
+  constructor(scene) {
+    this.active = true;
+    this.mesh = new THREE.Group();
+    this.mesh.position.set(0, 0.45, 0);
+
+    const orb = new THREE.Mesh(
+      new THREE.SphereGeometry(0.45, 12, 10),
+      new THREE.MeshStandardMaterial({
+        color: 0x49ff88,
+        emissive: 0x187a36,
+        roughness: 0.2
+      })
+    );
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(0.72, 0.055, 8, 40),
+      new THREE.MeshStandardMaterial({
+        color: 0xcaffdd,
+        emissive: 0x3cff86
+      })
+    );
+    ring.rotation.x = Math.PI / 2;
+    this.mesh.add(orb, ring);
+    scene.add(this.mesh);
+  }
+
+  update(delta) {
+    if (!this.active) return;
+    this.mesh.rotation.y += delta * 1.8;
+    this.mesh.children[0].position.y = Math.sin(performance.now() * 0.004) * 0.12;
+  }
+
+  touches(player) {
+    if (!this.active) return false;
+    return player.position.distanceTo(this.mesh.position) < 1.25;
+  }
+
+  pickUp() {
+    this.active = false;
+    this.mesh.visible = false;
+  }
+}
+
+class Player {
+  constructor(game, name, position, color, isHuman = false) {
+    this.game = game;
+    this.name = name;
+    this.isHuman = isHuman;
+    this.position = position.clone();
+    this.velocity = new THREE.Vector3();
+    this.yaw = isHuman ? -Math.PI / 2 : Math.PI / 2;
+    this.pitch = 0;
+    this.hp = MAX_HP;
+    this.alive = true;
+    this.floorY = 0;
+    this.groundY = 0;
+    this.verticalVelocity = 0;
+    this.grounded = true;
+    this.baseSpeed = 7.2;
+    this.boostTimer = 0;
+    this.fireCooldown = 0;
+    this.isMoving = false;
+    this.isCrouching = false;
+    this.sprayPenalty = 0;
+    this.weaponConfig = rifleConfig;
+    this.fireRate = rifleConfig.fireRate;
+    this.mesh = this.createBody(color);
+    this.visualParts = {};
+    this.healthBar = this.createHealthBar();
+    if (!isHuman) {
+      this.mesh.add(this.healthBar);
+      this.healthBar.position.set(0, PLAYER_HEIGHT + 0.5, 0);
+      this.healthBar.visible = false;
+    }
+    this.hitMeshes = [];
+    this.addHitZone("legs", new THREE.Vector3(0, 0.45, 0), new THREE.Vector3(0.9, 0.9, 0.9));
+    this.addHitZone("body", new THREE.Vector3(0, 1.2, 0), new THREE.Vector3(1.0, 1.05, 0.7));
+    this.addHitZone("head", new THREE.Vector3(0, 1.95, 0), new THREE.Vector3(0.62, 0.62, 0.62));
+    game.scene.add(this.mesh);
+    this.updateMesh();
+  }
+
+  createBody(color) {
+    const group = new THREE.Group();
+
+    const legs = new THREE.Mesh(
+      new THREE.BoxGeometry(0.78, 0.85, 0.55),
+      new THREE.MeshStandardMaterial({ color: 0x2f4357, roughness: 0.75 })
+    );
+    legs.userData.visual = true;
+    legs.position.y = 0.42;
+
+    const body = new THREE.Mesh(
+      new THREE.BoxGeometry(0.9, 1.05, 0.58),
+      new THREE.MeshStandardMaterial({ color, roughness: 0.65 })
+    );
+    body.userData.visual = true;
+    body.position.y = 1.2;
+
+    const head = new THREE.Mesh(
+      new THREE.SphereGeometry(0.34, 12, 10),
+      new THREE.MeshStandardMaterial({ color: 0xffd0a0, roughness: 0.55 })
+    );
+    head.userData.visual = true;
+    head.position.y = 1.93;
+
+    const rifle = new THREE.Mesh(
+      new THREE.BoxGeometry(1.0, 0.12, 0.18),
+      new THREE.MeshStandardMaterial({ color: 0x171717, roughness: 0.5 })
+    );
+    rifle.userData.visual = true;
+    rifle.position.set(0, 1.22, -0.62);
+
+    group.add(legs, body, head, rifle);
+    group.userData.parts = { legs, body, head, rifle };
+    group.traverse((child) => {
+      if (child.isMesh) {
+        child.castShadow = !LOW_GRAPHICS_MODE;
+        child.receiveShadow = !LOW_GRAPHICS_MODE;
+      }
+    });
+    return group;
+  }
+
+  createHealthBar() {
+    const group = new THREE.Group();
+    const back = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.8, 0.18),
+      new THREE.MeshBasicMaterial({ color: 0x111111, side: THREE.DoubleSide })
+    );
+    const fill = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.72, 0.12),
+      new THREE.MeshBasicMaterial({ color: 0x36e66d, side: THREE.DoubleSide })
+    );
+    fill.position.z = 0.002;
+    group.add(back, fill);
+    group.userData.fill = fill;
+    return group;
+  }
+
+  addHitZone(zone, center, scale) {
+    const mesh = new THREE.Mesh(
+      new THREE.BoxGeometry(scale.x, scale.y, scale.z),
+      new THREE.MeshBasicMaterial({ visible: false })
+    );
+    mesh.position.copy(center);
+    mesh.userData.player = this;
+    mesh.userData.zone = zone;
+    this.mesh.add(mesh);
+    this.hitMeshes.push(mesh);
+    this.game.hitMeshes.push(mesh);
+  }
+
+  get speed() {
+    const crouchMultiplier = this.isCrouching && this.grounded ? CROUCH_SPEED_MULTIPLIER : 1;
+    const airCrouchMultiplier = this.isCrouching && !this.grounded ? AIR_CROUCH_CONTROL_MULTIPLIER : 1;
+    const sprintBoost = this.isHuman && this.game.isSprinting && !this.isCrouching ? 1.45 : 1;
+    return this.baseSpeed * crouchMultiplier * airCrouchMultiplier * sprintBoost * (this.boostTimer > 0 ? 1.65 : 1);
+  }
+
+  getEyePosition() {
+    const eyeHeight = this.isCrouching ? CROUCH_EYE_HEIGHT : EYE_HEIGHT;
+    return new THREE.Vector3(this.position.x, this.floorY + eyeHeight, this.position.z);
+  }
+
+  getAimDirection() {
+    const direction = new THREE.Vector3(0, 0, -1);
+    direction.applyEuler(new THREE.Euler(this.pitch, this.yaw, 0, "YXZ"));
+    return direction.normalize();
+  }
+
+  tryMove(move, delta) {
+    if (!this.alive || move.lengthSq() === 0) return;
+    const step = move.clone().multiplyScalar(this.speed * delta);
+    this.moveAxis(step.x, 0);
+    this.moveAxis(0, step.z);
+  }
+
+  jump() {
+    if (!this.alive || !this.grounded) return;
+    this.verticalVelocity = JUMP_SPEED + (this.isCrouching ? CROUCH_JUMP_SPEED_BONUS : 0);
+    this.grounded = false;
+  }
+
+  moveAxis(dx, dz) {
+    const nextX = this.position.x + dx;
+    const nextZ = this.position.z + dz;
+    if (!this.game.canPlayerOccupy(this, nextX, nextZ)) return false;
+    this.position.x = nextX;
+    this.position.z = nextZ;
+    return true;
+  }
+
+  update(delta) {
+    if (this.boostTimer > 0) this.boostTimer = Math.max(0, this.boostTimer - delta);
+    this.fireCooldown = Math.max(0, this.fireCooldown - delta);
+    if (!this.game.mouseDown || this.weaponConfig.key !== "rifle") {
+      this.sprayPenalty = Math.max(0, this.sprayPenalty - (this.weaponConfig.sprayDecay ?? 1.8) * delta);
+    }
+    this.updateVerticalMovement(delta);
+    this.updateMesh();
+  }
+
+  updateVerticalMovement(delta) {
+    this.groundY = this.game.findGroundY(this);
+    this.game.pushOutOfInvalidBigBox(this);
+
+    if (!this.grounded || this.floorY > this.groundY) {
+      this.verticalVelocity -= GRAVITY * delta;
+      this.floorY += this.verticalVelocity * delta;
+    }
+
+    if (this.floorY <= this.groundY) {
+      this.floorY = this.groundY;
+      this.verticalVelocity = 0;
+      this.grounded = true;
+    } else {
+      this.grounded = false;
+    }
+  }
+
+  updateMesh() {
+    this.mesh.visible = this.alive;
+    this.mesh.position.set(this.position.x, this.floorY, this.position.z);
+    this.mesh.rotation.y = this.yaw;
+    this.updateCrouchPose();
+
+    if (this.isHuman) {
+      for (const child of this.mesh.children) {
+        if (child.userData.visual || child === this.healthBar) child.visible = false;
+      }
+    }
+
+    if (this.healthBar.parent) {
+      const hpRatio = clamp(this.hp / MAX_HP, 0, 1);
+      this.healthBar.userData.fill.scale.x = hpRatio;
+      this.healthBar.userData.fill.position.x = -0.86 * (1 - hpRatio);
+      this.healthBar.lookAt(this.game.camera.position);
+    }
+  }
+
+  updateCrouchPose() {
+    const crouch = this.isCrouching;
+    const parts = this.mesh.userData.parts;
+    if (parts) {
+      parts.legs.scale.y = crouch ? CROUCH_HEIGHT_SCALE : 1;
+      parts.legs.position.y = crouch ? 0.42 * CROUCH_HEIGHT_SCALE : 0.42;
+      parts.body.scale.y = crouch ? CROUCH_HEIGHT_SCALE : 1;
+      parts.body.position.y = crouch ? 0.82 : 1.2;
+      parts.head.position.y = crouch ? 1.35 : 1.93;
+      parts.rifle.position.y = crouch ? 0.92 : 1.22;
+    }
+
+    const zones = {
+      legs: { y: crouch ? 0.3 : 0.45, scaleY: crouch ? 0.55 : 0.9 },
+      body: { y: crouch ? 0.78 : 1.2, scaleY: crouch ? 0.7 : 1.05 },
+      head: { y: crouch ? 1.35 : 1.95, scaleY: 0.62 }
+    };
+    for (const mesh of this.hitMeshes) {
+      const zone = zones[mesh.userData.zone];
+      if (!zone) continue;
+      mesh.position.y = zone.y;
+      mesh.scale.y = zone.scaleY / mesh.geometry.parameters.height;
+    }
+    if (this.healthBar?.parent) this.healthBar.position.y = crouch ? 1.95 : PLAYER_HEIGHT + 0.5;
+  }
+
+  canShoot() {
+    return this.alive && this.fireCooldown <= 0 && !this.game.gameOver;
+  }
+
+  shoot(direction) {
+    if (!this.canShoot()) return;
+    this.fireCooldown = this.fireRate;
+    const spread = this.game.getWeaponSpread(this, this.weaponConfig);
+    const shotDirection = this.game.applyWeaponSpread(direction, spread);
+    const start = this.getEyePosition().add(shotDirection.clone().multiplyScalar(0.75));
+    this.game.spawnBullet(this, start, shotDirection, this.weaponConfig);
+
+    if (this.isHuman) {
+      this.sprayPenalty = Math.min(this.weaponConfig.maxSprayPenalty ?? 1, this.sprayPenalty + (this.weaponConfig.sprayBuild ?? 0));
+      this.game.kickWeapon(this.weaponConfig.key);
+    }
+  }
+
+  takeDamage(amount, zone, source) {
+    if (!this.alive) return;
+    const instantHeadshot = zone === "head" && source?.weaponConfig?.headshotInstantKill !== false;
+    const finalDamage = instantHeadshot ? this.hp : amount;
+    this.hp = Math.max(0, this.hp - finalDamage);
+    const color = zone === "head" ? "#ff3636" : zone === "legs" ? "#8fd5ff" : "#ffd166";
+    const text = instantHeadshot ? "HEADSHOT" : `-${finalDamage}`;
+    this.game.spawnDamageText(this.position.clone().add(new THREE.Vector3(0, 2.35, 0)), text, color);
+
+    if (this.hp <= 0) {
+      this.alive = false;
+      if (this.game.trainingMode && this !== this.game.player) return;
+      this.game.endGame(source === this.game.player ? "You won" : "You died");
+    }
+  }
+
+  healFull() {
+    this.hp = MAX_HP;
+  }
+}
+
+class NPC extends Player {
+  constructor(game, position) {
+    super(game, "NPC", position, 0xd95b55, false);
+    this.baseSpeed = 4.6;
+    this.weaponConfig = npcRifleConfig;
+    this.fireRate = npcRifleConfig.fireRate;
+    this.decisionTimer = 0;
+    this.strafe = 1;
+  }
+
+  updateAI(delta) {
+    if (!this.alive || this.game.countdownActive || this.game.paused || this.game.gameOver) return;
+    const player = this.game.player;
+    if (!player.alive) return;
+
+    const toPlayer = player.position.clone().sub(this.position);
+    const distance = Math.max(0.001, Math.hypot(toPlayer.x, toPlayer.z));
+    this.yaw = Math.atan2(-toPlayer.x, -toPlayer.z);
+
+    this.decisionTimer -= delta;
+    if (this.decisionTimer <= 0) {
+      this.decisionTimer = 0.8 + Math.random() * 0.8;
+      this.strafe = Math.random() > 0.5 ? 1 : -1;
+    }
+
+    const forward = new THREE.Vector3(toPlayer.x / distance, 0, toPlayer.z / distance);
+    const side = new THREE.Vector3(-forward.z, 0, forward.x).multiplyScalar(this.strafe);
+    const wanted = new THREE.Vector3();
+
+    if (distance > 9) wanted.add(forward);
+    if (distance < 5) wanted.sub(forward);
+    wanted.add(side.multiplyScalar(0.55));
+
+    if (wanted.lengthSq() > 0) this.tryMove(wanted.normalize(), delta);
+
+    const eye = this.getEyePosition();
+    const target = new THREE.Vector3(player.position.x, player.floorY + 1.08, player.position.z);
+    const direction = target.sub(eye).normalize();
+    const hasSight = this.game.hasLineOfSight(eye, direction, this.position.distanceTo(player.position), [this]);
+    if (hasSight && distance < 24 && Math.random() < 0.72) {
+      const spread = 0.09;
+      direction.x += (Math.random() - 0.5) * spread;
+      direction.y += (Math.random() - 0.5) * spread;
+      direction.z += (Math.random() - 0.5) * spread;
+      this.shoot(direction.normalize());
+    }
+  }
+}
+
+class Bullet {
+  constructor(game, owner, position, direction, config) {
+    this.game = game;
+    this.owner = owner;
+    this.config = config;
+    this.position = position.clone();
+    this.direction = direction.clone().normalize();
+    this.speed = config.bulletSpeed;
+    this.life = config.bulletLifetime;
+    this.distanceTravelled = 0;
+    this.alive = true;
+    this.raycaster = new THREE.Raycaster();
+    this.mesh = new THREE.Mesh(
+      new THREE.BoxGeometry(0.07, 0.07, 0.55),
+      new THREE.MeshBasicMaterial({ color: owner.isHuman ? 0x9dfcff : 0xff9d4d })
+    );
+    this.mesh.position.copy(this.position);
+    this.mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), this.direction);
+    game.scene.add(this.mesh);
+  }
+
+  update(delta) {
+    if (!this.alive) return;
+    const distance = this.speed * delta;
+    this.raycaster.set(this.position, this.direction);
+    this.raycaster.far = distance;
+
+    const solidHits = this.raycaster.intersectObjects(this.game.solidMeshes, false);
+    const playerHits = this.raycaster
+      .intersectObjects(this.game.hitMeshes, false)
+      .filter((hit) => hit.object.userData.player !== this.owner && hit.object.userData.player.alive);
+    const allHits = [...solidHits, ...playerHits].sort((a, b) => a.distance - b.distance);
+
+    if (allHits.length > 0) {
+      const hit = allHits[0];
+      this.position.copy(hit.point);
+      this.mesh.position.copy(this.position);
+      const hitPlayer = hit.object.userData.player;
+      if (hitPlayer) {
+        const zone = hit.object.userData.zone;
+        const damage = zone === "head" ? this.config.headDamage : zone === "legs" ? this.config.legDamage : this.config.bodyDamage;
+        if (this.game.multiplayerMode) {
+          this.game.handleMultiplayerHit(hitPlayer, damage, zone, this.owner);
+        } else {
+          hitPlayer.takeDamage(damage, zone, this.owner);
+        }
+      }
+      this.destroy();
+      return;
+    }
+
+    this.position.addScaledVector(this.direction, distance);
+    this.distanceTravelled += distance;
+    this.life -= delta;
+
+    if (
+      !pointInsideOval(this.position.x, this.position.z, 0.2) ||
+      this.life <= 0 ||
+      this.distanceTravelled >= this.config.maxBulletDistance
+    ) {
+      this.destroy();
+      return;
+    }
+
+    this.mesh.position.copy(this.position);
+  }
+
+  destroy() {
+    this.alive = false;
+    this.game.scene.remove(this.mesh);
+  }
+}
+
+class Game {
+  constructor() {
+    this.canvas = document.getElementById("gameCanvas");
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(0x142437);
+    this.camera = new THREE.PerspectiveCamera(DEFAULT_CAMERA_FOV, window.innerWidth / window.innerHeight, 0.1, 300);
+    this.renderer = new THREE.WebGLRenderer({
+      canvas: this.canvas,
+      antialias: false,
+      powerPreference: "high-performance"
+    });
+    this.renderer.setSize(window.innerWidth * RENDER_SCALE, window.innerHeight * RENDER_SCALE, false);
+    this.renderer.setPixelRatio(1);
+    this.renderer.shadowMap.enabled = false;
+
+    this.clock = new THREE.Clock();
+    this.keys = new Set();
+    this.mouseDown = false;
+    this.rightMouseDown = false;
+    this.singleShotQueued = false;
+    this.paused = false;
+    this.started = false;
+    this.gameOver = false;
+    this.countdownActive = true;
+    this.countdownTime = 4;
+    this.ignoreNextMouseMove = false;
+    this.inventoryOpen = false;
+    this.isScoped = false;
+    this.trainingMode = false;
+    this.multiplayerMode = false;
+    this.multiplayerLobby = null;
+    this.multiplayerPlayerId = this.profileId;
+    this.multiplayerSyncTimer = 0;
+    this.multiplayerBusy = false;
+    this.processedMultiplayerEvents = new Set();
+    this.remotePlayer = null;
+    this.remotePlayerId = null;
+    this.overlayMode = "lobby";
+    this.settingsReturnMode = "lobby";
+    this.keybinds = { ...defaultKeybinds };
+    this.pendingKeybindAction = null;
+    this.stamina = MAX_STAMINA;
+    this.staminaLocked = false;
+    this.isSprinting = false;
+    this.currentWeaponKey = "rifle";
+    this.sensitivityMultiplier = 1;
+    this.gameTitle = "Oval Arena FPS";
+    this.username = "Player";
+    this.profileId = this.getProfileId();
+    this.saveTimer = null;
+    this.ammo = {};
+    this.reloadTimer = 0;
+    this.reloadWeaponKey = null;
+
+    this.solidMeshes = [];
+    this.hitMeshes = [];
+    this.boxes = [];
+    this.boostPads = [];
+    this.bullets = [];
+    this.floaters = [];
+    this.walls = [];
+    this.spawnBarriers = [];
+    this.countdownGates = [];
+
+    this.cacheUI();
+    this.createWorld();
+    this.bindEvents();
+    this.animate();
+  }
+
+  cacheUI() {
+    this.playerHpFill = document.getElementById("playerHpFill");
+    this.playerHpText = document.getElementById("playerHpText");
+    this.staminaFill = document.getElementById("staminaFill");
+    this.staminaText = document.getElementById("staminaText");
+    this.countdownEl = document.getElementById("countdown");
+    this.helpEl = document.getElementById("help");
+    this.boostStatus = document.getElementById("boostStatus");
+    this.pauseStatus = document.getElementById("pauseStatus");
+    this.startOverlay = document.getElementById("startOverlay");
+    this.gameOverOverlay = document.getElementById("gameOverOverlay");
+    this.winnerText = document.getElementById("winnerText");
+    this.inventoryEl = document.getElementById("inventory");
+    this.inventorySlots = [...document.querySelectorAll(".inventory-slot")];
+    this.weaponNameEl = document.getElementById("weaponName");
+    this.weaponHintEl = document.getElementById("weaponHint");
+    this.ammoTextEl = document.getElementById("ammoText");
+    this.reloadBar = document.getElementById("reloadBar");
+    this.reloadFill = document.getElementById("reloadFill");
+    this.reloadLabel = document.getElementById("reloadLabel");
+    this.shotCooldownBar = document.getElementById("shotCooldownBar");
+    this.shotCooldownFill = document.getElementById("shotCooldownFill");
+    this.shotCooldownLabel = document.getElementById("shotCooldownLabel");
+    this.sensitivitySlider = document.getElementById("sensitivitySlider");
+    this.sensitivityValue = document.getElementById("sensitivityValue");
+    this.scopeOverlay = document.getElementById("scopeOverlay");
+    this.crosshair = document.getElementById("crosshair");
+    this.homePanel = document.getElementById("homePanel");
+    this.pausePanel = document.getElementById("pausePanel");
+    this.multiplayerPanel = document.getElementById("multiplayerPanel");
+    this.settingsPanel = document.getElementById("settingsPanel");
+    this.gameNameInput = document.getElementById("gameNameInput");
+    this.usernameInput = document.getElementById("usernameInput");
+    this.characterNameplate = document.getElementById("characterNameplate");
+    this.homeSensitivitySlider = document.getElementById("homeSensitivitySlider");
+    this.homeSensitivityValue = document.getElementById("homeSensitivityValue");
+    this.keybindList = document.getElementById("keybindList");
+    this.lobbyCodeBox = document.getElementById("lobbyCodeBox");
+    this.createdLobbyCode = document.getElementById("createdLobbyCode");
+    this.joinCodeInput = document.getElementById("joinCodeInput");
+    this.multiplayerStatus = document.getElementById("multiplayerStatus");
+    const startButton = document.getElementById("startButton");
+    const multiplayerButton = document.getElementById("multiplayerButton");
+    const createLobbyButton = document.getElementById("createLobbyButton");
+    const joinLobbyButton = document.getElementById("joinLobbyButton");
+    const multiplayerBackButton = document.getElementById("multiplayerBackButton");
+    const trainingButton = document.getElementById("trainingButton");
+    const settingsButton = document.getElementById("settingsButton");
+    const pauseSettingsButton = document.getElementById("pauseSettingsButton");
+    const leaveGameButton = document.getElementById("leaveGameButton");
+    const backButton = document.getElementById("backButton");
+    const restartButton = document.getElementById("restartButton");
+    const startFromButton = (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      this.start();
+    };
+    startButton.addEventListener("pointerdown", startFromButton);
+    startButton.addEventListener("click", startFromButton);
+    multiplayerButton.addEventListener("click", (event) => {
+      event.preventDefault();
+      this.showMultiplayerMenu();
+    });
+    createLobbyButton.addEventListener("click", (event) => {
+      event.preventDefault();
+      this.createMultiplayerLobby();
+    });
+    joinLobbyButton.addEventListener("click", (event) => {
+      event.preventDefault();
+      this.joinMultiplayerLobby();
+    });
+    multiplayerBackButton.addEventListener("click", (event) => {
+      event.preventDefault();
+      this.setOverlayMode("lobby");
+    });
+    this.joinCodeInput.addEventListener("input", () => {
+      this.joinCodeInput.value = this.joinCodeInput.value.replace(/\D/g, "").slice(0, 6);
+    });
+    trainingButton.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      this.startTraining();
+    });
+    settingsButton.addEventListener("click", (event) => {
+      event.preventDefault();
+      this.showHomeSettings(true);
+    });
+    pauseSettingsButton.addEventListener("click", (event) => {
+      event.preventDefault();
+      this.showHomeSettings(true);
+    });
+    leaveGameButton.addEventListener("click", (event) => {
+      event.preventDefault();
+      this.leaveGame();
+    });
+    backButton.addEventListener("click", (event) => {
+      event.preventDefault();
+      this.showHomeSettings(false);
+    });
+    restartButton.addEventListener("pointerdown", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      window.location.reload();
+    });
+    restartButton.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      window.location.reload();
+    });
+    this.inventoryEl.addEventListener("pointerdown", (event) => event.stopPropagation());
+    this.inventoryEl.addEventListener("click", (event) => {
+      event.stopPropagation();
+      const slot = event.target.closest(".inventory-slot");
+      if (slot?.dataset.slot) this.setWeapon(slot.dataset.slot);
+    });
+    this.sensitivitySlider.addEventListener("input", () => {
+      this.setSensitivity(Number(this.sensitivitySlider.value), this.sensitivitySlider);
+    });
+    this.homeSensitivitySlider.addEventListener("input", () => {
+      this.setSensitivity(Number(this.homeSensitivitySlider.value), this.homeSensitivitySlider);
+    });
+    this.usernameInput.addEventListener("input", () => {
+      this.updateUsernamePreview();
+      this.saveSettings();
+    });
+    this.gameNameInput.addEventListener("input", () => {
+      this.gameTitle = this.gameNameInput.value.trim() || "Oval Arena FPS";
+      document.title = this.gameTitle;
+      this.saveSettings();
+    });
+    this.loadSettings();
+    this.applySettingsToUI();
+    this.updateUsernamePreview();
+    this.renderKeybindSettings();
+    this.updateHelpText();
+    this.setOverlayMode("lobby");
+  }
+
+  createWorld() {
+    this.scene.clear();
+    this.solidMeshes.length = 0;
+    this.hitMeshes.length = 0;
+    this.boxes.length = 0;
+    this.boostPads.length = 0;
+    this.bullets.length = 0;
+    this.floaters.length = 0;
+    this.walls.length = 0;
+    this.spawnBarriers.length = 0;
+    this.countdownGates.length = 0;
+    this.stamina = MAX_STAMINA;
+    this.staminaLocked = false;
+    this.isSprinting = false;
+    this.ammo = {};
+    for (const config of Object.values(weaponConfigs)) {
+      this.ammo[config.key] = {
+        magazine: config.magazineSize,
+        spareMagazines: config.spareMagazines
+      };
+    }
+    this.reloadTimer = 0;
+    this.reloadWeaponKey = null;
+
+    const ambient = new THREE.HemisphereLight(0xb8d8ff, 0x101418, 0.95);
+    this.scene.add(ambient);
+
+    const sun = new THREE.DirectionalLight(0xffffff, 1.1);
+    sun.position.set(3, 12, 6);
+    sun.castShadow = false;
+    sun.shadow.camera.left = -45;
+    sun.shadow.camera.right = 45;
+    sun.shadow.camera.top = 30;
+    sun.shadow.camera.bottom = -30;
+    this.scene.add(sun);
+
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(90, 60),
+      new THREE.MeshStandardMaterial({ color: 0x1a2939, roughness: 0.86 })
+    );
+    floor.rotation.x = -Math.PI / 2;
+    floor.receiveShadow = false;
+    this.scene.add(floor);
+
+    const grid = new THREE.GridHelper(90, 45, 0x5d7895, 0x2d4155);
+    grid.position.y = 0.012;
+    this.scene.add(grid);
+
+    this.createOvalWall();
+    this.createSpawnRooms();
+    this.createBoxes();
+    this.createPickups();
+
+    const myLobbyPlayer = this.getLobbyPlayer(this.multiplayerPlayerId);
+    const mySlot = this.multiplayerMode ? myLobbyPlayer?.slot ?? 0 : 0;
+    const playerX = mySlot === 1 ? 29 : -29;
+    const remoteX = mySlot === 1 ? -29 : 29;
+    this.player = new Player(this, "Player", new THREE.Vector3(playerX, 0, 0), 0x4f9dff, true);
+    this.player.yaw = mySlot === 1 ? Math.PI / 2 : -Math.PI / 2;
+    if (this.trainingMode) {
+      this.npc = null;
+      this.remotePlayer = null;
+      this.trainingBots = this.createTrainingBots();
+      this.players = [this.player, ...this.trainingBots];
+    } else if (this.multiplayerMode) {
+      this.npc = null;
+      this.trainingBots = [];
+      this.remotePlayer = new Player(this, "Friend", new THREE.Vector3(remoteX, 0, 0), 0xd95b55, false);
+      this.remotePlayer.alive = false;
+      this.remotePlayer.updateMesh();
+      this.players = [this.player, this.remotePlayer];
+    } else {
+      this.trainingBots = [];
+      this.remotePlayer = null;
+      this.npc = new NPC(this, new THREE.Vector3(29, 0, 0));
+      this.players = [this.player, this.npc];
+    }
+    this.createFirstPersonRifle();
+    this.setWeapon("rifle");
+    this.updateCamera();
+    this.updateUI();
+  }
+
+  createTrainingBots() {
+    const bots = [];
+    const positions = [];
+    for (let x = -18; x <= 24; x += 6) {
+      for (let z = -12; z <= 12; z += 6) {
+        if (positions.length >= 30) break;
+        if (pointInsideOval(x, z, 2.5) && Math.hypot(x + 29, z) > 8) positions.push(new THREE.Vector3(x, 0, z));
+      }
+      if (positions.length >= 30) break;
+    }
+
+    positions.forEach((position, index) => {
+      const bot = new Player(this, `Target ${index + 1}`, position, 0xff765f, false);
+      bot.baseSpeed = 0;
+      bot.yaw = -Math.PI / 2;
+      bot.healthBar.visible = true;
+      bots.push(bot);
+    });
+    return bots;
+  }
+
+  createOvalWall() {
+    const points = [];
+    const lineSegments = 80;
+    for (let i = 0; i <= lineSegments; i++) {
+      const t = (i / lineSegments) * Math.PI * 2;
+      points.push(new THREE.Vector3(Math.cos(t) * ARENA_RADIUS_X, 0.08, Math.sin(t) * ARENA_RADIUS_Z));
+    }
+
+    const line = new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints(points),
+      new THREE.LineBasicMaterial({ color: 0xdce8f4 })
+    );
+    this.scene.add(line);
+
+    const wallSegments = 24;
+    for (let i = 0; i < wallSegments; i++) {
+      const t = (i / wallSegments) * Math.PI * 2;
+      const x = Math.cos(t) * ARENA_RADIUS_X;
+      const z = Math.sin(t) * ARENA_RADIUS_Z;
+      const nextT = ((i + 1) / wallSegments) * Math.PI * 2;
+      const nx = Math.cos(nextT) * ARENA_RADIUS_X;
+      const nz = Math.sin(nextT) * ARENA_RADIUS_Z;
+      const length = Math.hypot(nx - x, nz - z);
+      const angle = Math.atan2(nz - z, nx - x);
+      const wall = new Wall(
+        this.scene,
+        new THREE.Vector3((x + nx) / 2, 1.35, (z + nz) / 2),
+        new THREE.Vector3(length, 2.7, 0.38),
+        -angle,
+        0x9ed7ff
+      );
+      wall.mesh.material.transparent = true;
+      wall.mesh.material.opacity = 0.48;
+      this.walls.push(wall);
+      this.solidMeshes.push(wall.mesh);
+    }
+  }
+
+  createSpawnRooms() {
+    this.addTriangleSpawn(-31.5, -1, 0x2c86ff);
+    this.addTriangleSpawn(31.5, 1, 0xff6f57);
+
+    const leftBarrier = new Wall(
+      this.scene,
+      new THREE.Vector3(-25.3, 1.4, 0),
+      new THREE.Vector3(0.45, 2.8, 4.25),
+      0,
+      0x38d7ff
+    );
+    const rightBarrier = new Wall(
+      this.scene,
+      new THREE.Vector3(25.3, 1.4, 0),
+      new THREE.Vector3(0.45, 2.8, 4.25),
+      0,
+      0xff8a5c
+    );
+    leftBarrier.mesh.material.emissive = new THREE.Color(0x105b75);
+    rightBarrier.mesh.material.emissive = new THREE.Color(0x7c2d1f);
+    this.spawnBarriers.push(leftBarrier.mesh, rightBarrier.mesh);
+    this.solidMeshes.push(leftBarrier.mesh, rightBarrier.mesh);
+
+    this.addCountdownGate(-25.05, 0, 0x38d7ff);
+    this.addCountdownGate(25.05, 0, 0xff8a5c);
+  }
+
+  addCountdownGate(x, z, color) {
+    const gate = new Wall(
+      this.scene,
+      new THREE.Vector3(x, 1.35, z),
+      new THREE.Vector3(0.32, 2.7, 10.9),
+      0,
+      color
+    );
+    gate.mesh.material.transparent = true;
+    gate.mesh.material.opacity = 0.54;
+    this.countdownGates.push(gate.mesh);
+    this.solidMeshes.push(gate.mesh);
+  }
+
+  addTriangleSpawn(centerX, side, color) {
+    const shape = new THREE.Shape();
+    shape.moveTo(centerX + side * 3.9, -5.2);
+    shape.lineTo(centerX - side * 3.9, 0);
+    shape.lineTo(centerX + side * 3.9, 5.2);
+    shape.lineTo(centerX + side * 3.9, -5.2);
+
+    const geometry = new THREE.ShapeGeometry(shape);
+    const material = new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity: 0.16,
+      side: THREE.DoubleSide
+    });
+    const floor = new THREE.Mesh(geometry, material);
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.y = 0.025;
+    this.scene.add(floor);
+
+    const edgePoints = [
+      new THREE.Vector3(centerX + side * 3.9, 0.08, -5.2),
+      new THREE.Vector3(centerX - side * 3.9, 0.08, 0),
+      new THREE.Vector3(centerX + side * 3.9, 0.08, 5.2),
+      new THREE.Vector3(centerX + side * 3.9, 0.08, -5.2)
+    ];
+    this.scene.add(
+      new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints(edgePoints),
+        new THREE.LineBasicMaterial({ color })
+      )
+    );
+  }
+
+  createBoxes() {
+    const layouts = [
+      [-11, -10, 3.8, 3.8, BIG_BOX_HEIGHT, "big"],
+      [-13.55, -10, 3.5, 3.8, STEP_BOX_HEIGHT, "small"],
+      [-11, 10, 3.6, 3.6, BIG_BOX_HEIGHT, "big"],
+      [-13.45, 10, 3.5, 3.7, STEP_BOX_HEIGHT, "small"],
+      [10, -8.5, 4.0, 4.0, BIG_BOX_HEIGHT, "big"],
+      [12.65, -8.5, 3.5, 3.8, STEP_BOX_HEIGHT, "small"],
+      [12.5, 9.8, 4.2, 4.2, BIG_BOX_HEIGHT, "big"],
+      [15.1, 9.8, 3.6, 3.8, STEP_BOX_HEIGHT, "small"],
+      [-1.5, -11.8, 5.0, 3.0, BIG_BOX_HEIGHT, "big"],
+      [-1.5, 12.0, 5.0, 3.0, BIG_BOX_HEIGHT, "big"]
+    ];
+
+    for (const item of layouts) {
+      const box = new Box(this.scene, ...item);
+      this.boxes.push(box);
+      this.solidMeshes.push(box.mesh);
+    }
+  }
+
+  createPickups() {
+    this.boostPads.push(new SpeedBoost(this.scene, -14, 0, 0));
+    this.boostPads.push(new SpeedBoost(this.scene, 14, 0, Math.PI));
+    this.healItem = new HealItem(this.scene);
+  }
+
+  createFirstPersonRifle() {
+    if (this.weapon?.parent) this.weapon.parent.remove(this.weapon);
+    this.weapon = new THREE.Group();
+    this.weaponParts = new THREE.Group();
+    this.weapon.add(this.weaponParts);
+    this.camera.add(this.weapon);
+    this.scene.add(this.camera);
+    this.buildFirstPersonWeapon("rifle");
+  }
+
+  buildFirstPersonWeapon(key) {
+    if (!this.weaponParts) return;
+    while (this.weaponParts.children.length > 0) {
+      const child = this.weaponParts.children.pop();
+      child.geometry?.dispose();
+      child.material?.dispose();
+    }
+
+    const isSniper = key === "sniper";
+    const metal = new THREE.MeshStandardMaterial({ color: isSniper ? 0x151515 : 0x202020, roughness: 0.45 });
+    const dark = new THREE.MeshStandardMaterial({ color: 0x050505, roughness: 0.35 });
+    const wood = new THREE.MeshStandardMaterial({ color: isSniper ? 0x2d2218 : 0x5b351e, roughness: 0.65 });
+    const body = new THREE.Mesh(
+      new THREE.BoxGeometry(isSniper ? 0.24 : 0.22, isSniper ? 0.16 : 0.18, isSniper ? 1.35 : 1.05),
+      metal
+    );
+    const barrel = new THREE.Mesh(
+      new THREE.CylinderGeometry(isSniper ? 0.028 : 0.035, isSniper ? 0.028 : 0.035, isSniper ? 1.35 : 0.85, 12),
+      dark
+    );
+    barrel.rotation.x = Math.PI / 2;
+    barrel.position.set(0, 0.02, isSniper ? -1.12 : -0.82);
+
+    const stock = new THREE.Mesh(
+      new THREE.BoxGeometry(isSniper ? 0.32 : 0.28, 0.16, isSniper ? 0.48 : 0.35),
+      wood
+    );
+    stock.position.set(0.03, -0.02, isSniper ? 0.78 : 0.58);
+
+    const mag = new THREE.Mesh(
+      new THREE.BoxGeometry(isSniper ? 0.14 : 0.18, isSniper ? 0.2 : 0.34, isSniper ? 0.16 : 0.2),
+      new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.5 })
+    );
+    mag.position.set(0, -0.24, -0.08);
+    mag.rotation.x = -0.22;
+
+    this.weaponParts.add(body, barrel, stock, mag);
+
+    if (isSniper) {
+      const scope = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.075, 0.075, 0.5, 16),
+        new THREE.MeshStandardMaterial({ color: 0x090909, roughness: 0.25 })
+      );
+      scope.rotation.x = Math.PI / 2;
+      scope.position.set(0, 0.18, -0.35);
+
+      const lens = new THREE.Mesh(
+        new THREE.CircleGeometry(0.072, 16),
+        new THREE.MeshBasicMaterial({ color: 0x84dfff, transparent: true, opacity: 0.55 })
+      );
+      lens.position.set(0, 0.18, -0.61);
+      lens.rotation.y = Math.PI;
+      this.weaponParts.add(scope, lens);
+    }
+
+    this.weapon.position.set(0.38, -0.32, isSniper ? -0.86 : -0.72);
+    this.weapon.rotation.set(-0.04, -0.08, 0);
+  }
+
+  bindEvents() {
+    window.addEventListener("resize", () => {
+      this.camera.aspect = window.innerWidth / window.innerHeight;
+      this.camera.updateProjectionMatrix();
+      this.renderer.setSize(window.innerWidth * RENDER_SCALE, window.innerHeight * RENDER_SCALE, false);
+    });
+
+    window.addEventListener("keydown", (event) => {
+      if (this.pendingKeybindAction) {
+        event.preventDefault();
+        this.setKeybind(this.pendingKeybindAction, event.code);
+        this.pendingKeybindAction = null;
+        return;
+      }
+
+      if (event.target.matches("input, button")) return;
+
+      if (this.isAction(event.code, "pause") && this.started && !this.gameOver) this.togglePause();
+      if (this.isAction(event.code, "inventory")) {
+        event.preventDefault();
+        this.toggleInventory();
+      }
+      if (this.isAction(event.code, "rifle")) this.setWeapon("rifle");
+      if (this.isAction(event.code, "sniper")) this.setWeapon("sniper");
+      if (this.isAction(event.code, "reload")) this.startReload(this.currentWeaponKey);
+      if (this.isAction(event.code, "jump") && this.started && !this.paused && !this.gameOver) {
+        event.preventDefault();
+        this.player.isCrouching = this.keys.has(this.keybinds.crouch);
+        this.player.jump();
+      }
+      this.keys.add(event.code);
+    });
+
+    window.addEventListener("keyup", (event) => {
+      this.keys.delete(event.code);
+    });
+
+    window.addEventListener("mousedown", (event) => {
+      if (event.target.closest(".overlay")) return;
+      if (event.button === 2) {
+        this.rightMouseDown = true;
+        this.updateScopeState();
+        return;
+      }
+      if (event.button !== 0) return;
+      if (this.gameOver) {
+        this.mouseDown = false;
+        return;
+      }
+      this.mouseDown = true;
+      this.singleShotQueued = true;
+      if (this.started && !this.paused && document.pointerLockElement !== this.canvas) {
+        this.canvas.requestPointerLock();
+      }
+    });
+
+    window.addEventListener("mouseup", (event) => {
+      if (event.button === 2) {
+        this.rightMouseDown = false;
+        this.updateScopeState();
+        return;
+      }
+      if (event.button !== 0) return;
+      this.mouseDown = false;
+      this.singleShotQueued = false;
+    });
+
+    window.addEventListener("contextmenu", (event) => event.preventDefault());
+
+    window.addEventListener("mousemove", (event) => {
+      if (document.pointerLockElement !== this.canvas || this.paused || this.gameOver) return;
+      if (this.ignoreNextMouseMove) {
+        this.ignoreNextMouseMove = false;
+        return;
+      }
+
+      const movementX = clamp(event.movementX, -MAX_MOUSE_DELTA, MAX_MOUSE_DELTA);
+      const movementY = clamp(event.movementY, -MAX_MOUSE_DELTA, MAX_MOUSE_DELTA);
+      const sensitivity = BASE_MOUSE_SENSITIVITY * this.sensitivityMultiplier;
+      this.player.yaw -= movementX * sensitivity;
+      this.player.pitch -= movementY * sensitivity;
+      this.player.pitch = clamp(this.player.pitch, -1.35, 1.35);
+    });
+
+    document.addEventListener("pointerlockchange", () => {
+      this.ignoreNextMouseMove = document.pointerLockElement === this.canvas;
+    });
+  }
+
+  start() {
+    if (this.started) return;
+    this.started = true;
+    this.paused = false;
+    this.gameOver = false;
+    const gameName = this.gameNameInput.value.trim() || "Oval Arena FPS";
+    this.player.name = this.usernameInput.value.trim() || "Player";
+    this.gameTitle = gameName;
+    this.username = this.player.name;
+    document.title = gameName;
+    this.saveSettings();
+    this.setOverlayMode(null);
+    this.mouseDown = false;
+    this.rightMouseDown = false;
+    this.updateScopeState();
+    requestAnimationFrame(() => {
+      if (!this.gameOver && !this.paused && document.pointerLockElement !== this.canvas) {
+        this.canvas.requestPointerLock();
+      }
+    });
+  }
+
+  startTraining() {
+    if (this.started) return;
+    this.trainingMode = true;
+    this.createWorld();
+    this.start();
+  }
+
+  togglePause() {
+    this.paused = !this.paused;
+    this.pauseStatus.textContent = "";
+    this.updateScopeState();
+    if (this.paused) {
+      this.mouseDown = false;
+      this.rightMouseDown = false;
+      this.keys.clear();
+      this.setOverlayMode("pause");
+      if (document.pointerLockElement === this.canvas) document.exitPointerLock();
+    } else {
+      this.setOverlayMode(null);
+      this.canvas.requestPointerLock();
+    }
+  }
+
+  showHomeSettings(show) {
+    if (show) {
+      this.settingsReturnMode = this.paused ? "pause" : "lobby";
+      this.setOverlayMode("settings");
+    } else {
+      this.setOverlayMode(this.settingsReturnMode);
+    }
+  }
+
+  setOverlayMode(mode) {
+    this.overlayMode = mode;
+    this.startOverlay.classList.toggle("hidden", !mode);
+    this.startOverlay.classList.toggle("lobby-overlay", mode === "lobby");
+    this.startOverlay.classList.toggle("pause-overlay", mode === "pause" || mode === "settings" || mode === "multiplayer");
+    this.homePanel.classList.toggle("hidden", mode !== "lobby");
+    this.pausePanel.classList.toggle("hidden", mode !== "pause");
+    this.multiplayerPanel.classList.toggle("hidden", mode !== "multiplayer");
+    this.settingsPanel.classList.toggle("hidden", mode !== "settings");
+  }
+
+  showMultiplayerMenu() {
+    this.multiplayerStatus.textContent = "";
+    this.lobbyCodeBox.classList.add("hidden");
+    this.setOverlayMode("multiplayer");
+  }
+
+  async createMultiplayerLobby() {
+    this.multiplayerStatus.textContent = "Creating lobby...";
+    try {
+      const response = await fetch("/api/lobbies", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: this.gameNameInput.value.trim() || "Friend Lobby",
+          hostProfileId: this.profileId,
+          playerId: this.profileId,
+          playerName: this.usernameInput.value.trim() || "Player"
+        })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not create lobby");
+      this.createdLobbyCode.textContent = data.lobby.id;
+      this.lobbyCodeBox.classList.remove("hidden");
+      this.multiplayerStatus.textContent = "Lobby created. Starting match while you wait for your friend...";
+      this.beginMultiplayer(data.lobby, data.playerId);
+    } catch (error) {
+      this.multiplayerStatus.textContent = error.message || "Could not create lobby.";
+    }
+  }
+
+  async joinMultiplayerLobby() {
+    const code = this.joinCodeInput.value.trim();
+    if (code.length !== 6) {
+      this.multiplayerStatus.textContent = "Enter the 6 digit lobby code.";
+      return;
+    }
+    this.multiplayerStatus.textContent = "Joining lobby...";
+    try {
+      const response = await fetch(`/api/lobbies/${code}/join`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          playerId: this.profileId,
+          playerName: this.usernameInput.value.trim() || "Player"
+        })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not join lobby");
+      this.createdLobbyCode.textContent = data.lobby.id;
+      this.lobbyCodeBox.classList.remove("hidden");
+      this.multiplayerStatus.textContent = "Joined lobby. Starting match...";
+      this.beginMultiplayer(data.lobby, data.playerId);
+    } catch (error) {
+      this.multiplayerStatus.textContent = error.message || "Could not join lobby.";
+    }
+  }
+
+  beginMultiplayer(lobby, playerId) {
+    this.multiplayerMode = true;
+    this.trainingMode = false;
+    this.multiplayerLobby = lobby;
+    this.multiplayerPlayerId = playerId || this.profileId;
+    this.remotePlayerId = null;
+    this.processedMultiplayerEvents.clear();
+    this.createWorld();
+    this.start();
+  }
+
+  getLobbyPlayer(playerId) {
+    return this.multiplayerLobby?.players?.find((player) => player.id === playerId) || null;
+  }
+
+  getRemoteLobbyPlayer() {
+    return this.multiplayerLobby?.players?.find((player) => player.id !== this.multiplayerPlayerId) || null;
+  }
+
+  loadSettings() {
+    try {
+      const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
+      if (raw) this.applySavedSettings(JSON.parse(raw));
+    } catch {
+      localStorage.removeItem(SETTINGS_STORAGE_KEY);
+    }
+
+    this.loadBackendSettings();
+  }
+
+  saveSettings() {
+    const settings = {
+      gameTitle: this.gameNameInput.value.trim() || "Oval Arena FPS",
+      username: this.usernameInput.value.trim() || "Player",
+      sensitivityMultiplier: this.sensitivityMultiplier,
+      keybinds: this.keybinds
+    };
+    localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+    clearTimeout(this.saveTimer);
+    this.saveTimer = setTimeout(() => this.saveSettingsToBackend(settings), 180);
+  }
+
+  getProfileId() {
+    let profileId = localStorage.getItem(PROFILE_ID_STORAGE_KEY);
+    if (!profileId) {
+      profileId = crypto.randomUUID?.() || `profile-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+      localStorage.setItem(PROFILE_ID_STORAGE_KEY, profileId);
+    }
+    return profileId;
+  }
+
+  applySavedSettings(saved) {
+    if (!saved || typeof saved !== "object") return;
+    if (typeof saved.gameTitle === "string") this.gameTitle = saved.gameTitle.slice(0, 28) || "Oval Arena FPS";
+    if (typeof saved.username === "string") this.username = saved.username.slice(0, 16) || "Player";
+    if (Number.isFinite(saved.sensitivityMultiplier)) {
+      this.sensitivityMultiplier = clamp(saved.sensitivityMultiplier, 0.5, 2.5);
+    }
+    if (saved.keybinds && typeof saved.keybinds === "object") {
+      this.keybinds = { ...defaultKeybinds, ...saved.keybinds };
+    }
+  }
+
+  async loadBackendSettings() {
+    try {
+      const response = await fetch(`/api/profiles/${encodeURIComponent(this.profileId)}`);
+      if (!response.ok) return;
+      const data = await response.json();
+      if (!data.profile) return;
+      this.applySavedSettings(data.profile);
+      this.applySettingsToUI();
+      this.updateUsernamePreview();
+      this.renderKeybindSettings();
+      this.updateHelpText();
+      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(data.profile));
+    } catch {
+      // Static-file mode or offline backend: localStorage remains the fallback.
+    }
+  }
+
+  async saveSettingsToBackend(settings) {
+    try {
+      await fetch(`/api/profiles/${encodeURIComponent(this.profileId)}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(settings)
+      });
+    } catch {
+      // Backend is optional during local static testing.
+    }
+  }
+
+  applySettingsToUI() {
+    this.gameNameInput.value = this.gameTitle;
+    this.usernameInput.value = this.username;
+    document.title = this.gameTitle;
+    this.setSensitivity(this.sensitivityMultiplier, null, false);
+  }
+
+  updateUsernamePreview() {
+    const username = this.usernameInput.value.trim() || "Player";
+    this.username = username;
+    this.characterNameplate.textContent = username;
+  }
+
+  leaveGame() {
+    this.started = false;
+    this.paused = false;
+    this.gameOver = false;
+    this.trainingMode = false;
+    this.multiplayerMode = false;
+    this.multiplayerLobby = null;
+    this.remotePlayerId = null;
+    this.processedMultiplayerEvents.clear();
+    this.countdownActive = true;
+    this.countdownTime = 4;
+    this.mouseDown = false;
+    this.rightMouseDown = false;
+    this.singleShotQueued = false;
+    this.keys.clear();
+    this.gameOverOverlay.classList.add("hidden");
+    this.inventoryOpen = false;
+    this.inventoryEl.classList.add("hidden");
+    if (document.pointerLockElement === this.canvas) document.exitPointerLock();
+    this.createWorld();
+    this.countdownEl.textContent = "4";
+    this.setOverlayMode("lobby");
+  }
+
+  setSensitivity(value, source = null, shouldSave = true) {
+    this.sensitivityMultiplier = clamp(value, 0.5, 2.5);
+    const text = `${this.sensitivityMultiplier.toFixed(1)}x`;
+    this.sensitivityValue.textContent = text;
+    this.homeSensitivityValue.textContent = text;
+    if (source !== this.sensitivitySlider) this.sensitivitySlider.value = this.sensitivityMultiplier;
+    if (source !== this.homeSensitivitySlider) this.homeSensitivitySlider.value = this.sensitivityMultiplier;
+    if (shouldSave) this.saveSettings();
+  }
+
+  isAction(code, action) {
+    return this.keybinds[action] === code;
+  }
+
+  keyLabel(code) {
+    const labels = {
+      Space: "Space",
+      ShiftLeft: "Left Shift",
+      ShiftRight: "Right Shift",
+      ControlLeft: "Left Ctrl",
+      ControlRight: "Right Ctrl",
+      AltLeft: "Left Alt",
+      AltRight: "Right Alt",
+      Escape: "Esc"
+    };
+    if (labels[code]) return labels[code];
+    if (code.startsWith("Key")) return code.slice(3);
+    if (code.startsWith("Digit")) return code.slice(5);
+    return code.replace(/([a-z])([A-Z])/g, "$1 $2");
+  }
+
+  renderKeybindSettings() {
+    this.keybindList.innerHTML = "";
+    for (const action of Object.keys(defaultKeybinds)) {
+      const row = document.createElement("div");
+      row.className = "keybind-row";
+
+      const label = document.createElement("span");
+      label.textContent = keybindLabels[action];
+
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "keybind-button";
+      button.dataset.action = action;
+      button.textContent = this.keyLabel(this.keybinds[action]);
+      button.addEventListener("click", () => {
+        this.pendingKeybindAction = action;
+        button.textContent = "Press key";
+        button.classList.add("listening");
+      });
+
+      row.append(label, button);
+      this.keybindList.append(row);
+    }
+  }
+
+  setKeybind(action, code) {
+    for (const [otherAction, otherCode] of Object.entries(this.keybinds)) {
+      if (otherAction !== action && otherCode === code) this.keybinds[otherAction] = "";
+    }
+    this.keybinds[action] = code;
+    this.renderKeybindSettings();
+    this.updateHelpText();
+    this.saveSettings();
+  }
+
+  updateHelpText() {
+    const forward = this.keyLabel(this.keybinds.forward);
+    const left = this.keyLabel(this.keybinds.left);
+    const back = this.keyLabel(this.keybinds.backward);
+    const right = this.keyLabel(this.keybinds.right);
+    this.helpEl.textContent =
+      `${forward}${left}${back}${right} move | ${this.keyLabel(this.keybinds.sprint)} sprint | ` +
+      `${this.keyLabel(this.keybinds.crouch)} crouch | ` +
+      `${this.keyLabel(this.keybinds.jump)} jump | Mouse aim | Left click shoot | Right click scope | ` +
+      `${this.keyLabel(this.keybinds.reload)} reload | ${this.keyLabel(this.keybinds.rifle)} rifle | ` +
+      `${this.keyLabel(this.keybinds.sniper)} sniper | ${this.keyLabel(this.keybinds.inventory)} inventory | ` +
+      `${this.keyLabel(this.keybinds.pause)} pause`;
+  }
+
+  toggleInventory() {
+    this.inventoryOpen = !this.inventoryOpen;
+    this.inventoryEl.classList.toggle("hidden", !this.inventoryOpen);
+    if (this.inventoryOpen && document.pointerLockElement === this.canvas) document.exitPointerLock();
+    if (!this.inventoryOpen && this.started && !this.paused && !this.gameOver) this.canvas.requestPointerLock();
+  }
+
+  setWeapon(key) {
+    const config = weaponConfigs[key];
+    if (!config || !this.player) return;
+    this.currentWeaponKey = key;
+    this.player.weaponConfig = config;
+    this.player.fireRate = config.fireRate;
+    this.singleShotQueued = false;
+    if (this.reloadWeaponKey && this.reloadWeaponKey !== key) {
+      this.reloadTimer = 0;
+      this.reloadWeaponKey = null;
+    }
+    this.buildFirstPersonWeapon(key);
+    this.updateScopeState();
+    this.updateWeaponUI();
+  }
+
+  updateWeaponUI() {
+    const config = weaponConfigs[this.currentWeaponKey];
+    const ammo = this.ammo[this.currentWeaponKey];
+    this.weaponNameEl.textContent = config.name;
+    this.weaponHintEl.textContent = config.slot;
+    if (ammo) {
+      const reloadText = this.reloadWeaponKey === this.currentWeaponKey ? " Reloading" : "";
+      this.ammoTextEl.textContent = `${ammo.magazine} | ${ammo.spareMagazines} mags${reloadText}`;
+    }
+    for (const slot of this.inventorySlots) {
+      slot.classList.toggle("active", slot.dataset.slot === this.currentWeaponKey);
+    }
+    this.updateWeaponBars();
+  }
+
+  updateWeaponBars() {
+    const config = weaponConfigs[this.currentWeaponKey];
+    const isReloadingCurrent = this.reloadWeaponKey === this.currentWeaponKey;
+    if (isReloadingCurrent) {
+      const reloadProgress = 1 - clamp(this.reloadTimer / config.reloadTime, 0, 1);
+      this.reloadBar.classList.remove("hidden");
+      this.reloadFill.style.width = `${reloadProgress * 100}%`;
+      this.reloadLabel.textContent = `Reloading ${this.reloadTimer.toFixed(1)}s`;
+    } else {
+      this.reloadBar.classList.add("hidden");
+      this.reloadFill.style.width = "0%";
+    }
+
+    const isSniper = this.currentWeaponKey === "sniper";
+    const cooldown = this.player ? this.player.fireCooldown : 0;
+    const cooldownProgress = 1 - clamp(cooldown / sniperConfig.fireRate, 0, 1);
+    this.shotCooldownBar.classList.toggle("hidden", !isSniper);
+    this.shotCooldownFill.style.width = `${(isSniper ? cooldownProgress : 0) * 100}%`;
+    this.shotCooldownLabel.textContent = cooldown > 0 ? `Next shot ${cooldown.toFixed(1)}s` : "Shot ready";
+  }
+
+  updateScopeState() {
+    this.isScoped = this.started && !this.paused && !this.gameOver && this.currentWeaponKey === "sniper" && this.rightMouseDown;
+    this.scopeOverlay.classList.toggle("hidden", !this.isScoped);
+    this.crosshair.classList.toggle("hidden", this.isScoped);
+  }
+
+  startReload(key = this.currentWeaponKey) {
+    const config = weaponConfigs[key];
+    const ammo = this.ammo[key];
+    if (!config || !ammo || this.reloadWeaponKey || ammo.magazine >= config.magazineSize || ammo.spareMagazines <= 0) return;
+    this.reloadWeaponKey = key;
+    this.reloadTimer = config.reloadTime;
+    this.updateWeaponUI();
+  }
+
+  updateReload(delta) {
+    if (!this.reloadWeaponKey) return;
+    this.reloadTimer = Math.max(0, this.reloadTimer - delta);
+    if (this.reloadTimer > 0) return;
+
+    const key = this.reloadWeaponKey;
+    const config = weaponConfigs[key];
+    const ammo = this.ammo[key];
+    ammo.magazine = config.magazineSize;
+    ammo.spareMagazines -= 1;
+    this.reloadWeaponKey = null;
+    this.updateWeaponUI();
+  }
+
+  updateMultiplayer(delta) {
+    if (!this.multiplayerMode || !this.multiplayerLobby || this.multiplayerBusy) return;
+    this.multiplayerSyncTimer += delta;
+    if (this.multiplayerSyncTimer < MULTIPLAYER_SYNC_INTERVAL) return;
+    this.multiplayerSyncTimer = 0;
+    this.multiplayerBusy = true;
+
+    const state = {
+      x: this.player.position.x,
+      y: this.player.floorY,
+      z: this.player.position.z,
+      yaw: this.player.yaw,
+      pitch: this.player.pitch,
+      weaponKey: this.currentWeaponKey,
+      crouching: this.player.isCrouching,
+      moving: this.player.isMoving
+    };
+
+    fetch(`/api/lobbies/${this.multiplayerLobby.id}/state`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        playerId: this.multiplayerPlayerId,
+        playerName: this.player.name,
+        hp: this.player.hp,
+        state
+      })
+    })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data) => {
+        if (data?.lobby) this.applyMultiplayerLobby(data.lobby);
+      })
+      .catch(() => {
+        this.pauseStatus.textContent = "Multiplayer connection lost";
+      })
+      .finally(() => {
+        this.multiplayerBusy = false;
+      });
+  }
+
+  applyMultiplayerLobby(lobby) {
+    this.multiplayerLobby = lobby;
+    const me = this.getLobbyPlayer(this.multiplayerPlayerId);
+    const remote = this.getRemoteLobbyPlayer();
+
+    if (me && me.hp !== this.player.hp) {
+      this.player.hp = clamp(me.hp, 0, MAX_HP);
+      this.player.alive = this.player.hp > 0;
+      if (!this.player.alive && !this.gameOver) this.endGame("You died");
+    }
+
+    if (remote && this.remotePlayer) {
+      this.remotePlayerId = remote.id;
+      this.remotePlayer.name = remote.name || "Friend";
+      this.remotePlayer.hp = clamp(remote.hp ?? MAX_HP, 0, MAX_HP);
+      this.remotePlayer.alive = remote.alive !== false && this.remotePlayer.hp > 0;
+      this.remotePlayer.healthBar.visible = this.remotePlayer.alive;
+      if (remote.state) {
+        this.remotePlayer.position.set(remote.state.x ?? this.remotePlayer.position.x, 0, remote.state.z ?? this.remotePlayer.position.z);
+        this.remotePlayer.floorY = remote.state.y ?? this.remotePlayer.floorY;
+        this.remotePlayer.yaw = remote.state.yaw ?? this.remotePlayer.yaw;
+        this.remotePlayer.pitch = remote.state.pitch ?? this.remotePlayer.pitch;
+        this.remotePlayer.weaponConfig = weaponConfigs[remote.state.weaponKey] || rifleConfig;
+        this.remotePlayer.fireRate = this.remotePlayer.weaponConfig.fireRate;
+        this.remotePlayer.isCrouching = Boolean(remote.state.crouching);
+        this.remotePlayer.isMoving = Boolean(remote.state.moving);
+      }
+      this.remotePlayer.updateMesh();
+      if (!this.remotePlayer.alive && !this.gameOver) this.endGame("You won");
+    }
+
+    this.processMultiplayerEvents(lobby.events || []);
+    if (!remote && this.started) this.pauseStatus.textContent = `Waiting for friend: ${lobby.id}`;
+    if (remote && this.pauseStatus.textContent.startsWith("Waiting for friend")) this.pauseStatus.textContent = "";
+  }
+
+  processMultiplayerEvents(events) {
+    for (const event of events) {
+      if (this.processedMultiplayerEvents.has(event.id)) continue;
+      this.processedMultiplayerEvents.add(event.id);
+      if (event.playerId === this.multiplayerPlayerId) continue;
+
+      if (event.type === "shot" && this.remotePlayer && event.position && event.direction) {
+        const config = weaponConfigs[event.weaponKey] || rifleConfig;
+        this.remotePlayer.weaponConfig = config;
+        this.remotePlayer.fireRate = config.fireRate;
+        this.spawnBullet(
+          this.remotePlayer,
+          new THREE.Vector3(event.position.x, event.position.y, event.position.z),
+          new THREE.Vector3(event.direction.x, event.direction.y, event.direction.z),
+          config
+        );
+      }
+    }
+  }
+
+  shootPlayerWeapon() {
+    const key = this.currentWeaponKey;
+    const ammo = this.ammo[key];
+    if (!ammo || this.reloadWeaponKey) return false;
+    if (ammo.magazine <= 0) {
+      this.startReload(key);
+      return false;
+    }
+
+    const beforeCooldown = this.player.fireCooldown;
+    this.player.shoot(this.player.getAimDirection());
+    const didShoot = beforeCooldown <= 0 && this.player.fireCooldown > 0;
+    if (didShoot) {
+      ammo.magazine -= 1;
+      this.sendMultiplayerShot(this.player.getEyePosition(), this.player.getAimDirection(), key);
+      if (ammo.magazine <= 0 && ammo.spareMagazines > 0) this.startReload(key);
+      this.updateWeaponUI();
+    }
+    return didShoot;
+  }
+
+  updateSprint(delta, wantsMove) {
+    const wantsSprint = this.keys.has(this.keybinds.sprint) && wantsMove && !this.player.isCrouching;
+    if (this.staminaLocked && this.stamina >= SPRINT_MIN_RESTART) this.staminaLocked = false;
+    this.isSprinting = wantsSprint && !this.staminaLocked && this.stamina > 0;
+
+    if (this.isSprinting) {
+      this.stamina = Math.max(0, this.stamina - SPRINT_DRAIN_PER_SECOND * delta);
+      if (this.stamina <= 0) {
+        this.staminaLocked = true;
+        this.isSprinting = false;
+      }
+    } else {
+      this.stamina = Math.min(MAX_STAMINA, this.stamina + SPRINT_REGEN_PER_SECOND * delta);
+    }
+  }
+
+  updateCountdown(delta) {
+    if (!this.countdownActive || !this.started) return;
+    if (this.multiplayerMode && !this.getRemoteLobbyPlayer()) {
+      this.countdownEl.textContent = "WAIT";
+      return;
+    }
+    this.countdownTime -= delta;
+    if (this.countdownTime > 0) {
+      this.countdownEl.textContent = Math.ceil(this.countdownTime);
+      return;
+    }
+
+    this.countdownEl.textContent = "GO";
+    this.countdownActive = false;
+    for (const gate of this.countdownGates) {
+      gate.visible = false;
+      const index = this.solidMeshes.indexOf(gate);
+      if (index !== -1) this.solidMeshes.splice(index, 1);
+    }
+    setTimeout(() => {
+      if (!this.countdownActive) this.countdownEl.textContent = "";
+    }, 900);
+  }
+
+  handlePlayerInput(delta) {
+    if (!this.player.alive) return;
+    this.player.isCrouching = this.keys.has(this.keybinds.crouch);
+    const forward = new THREE.Vector3(-Math.sin(this.player.yaw), 0, -Math.cos(this.player.yaw));
+    const right = new THREE.Vector3(Math.cos(this.player.yaw), 0, -Math.sin(this.player.yaw));
+    const move = new THREE.Vector3();
+
+    if (this.keys.has(this.keybinds.forward)) move.add(forward);
+    if (this.keys.has(this.keybinds.backward)) move.sub(forward);
+    if (this.keys.has(this.keybinds.right)) move.add(right);
+    if (this.keys.has(this.keybinds.left)) move.sub(right);
+
+    this.player.isMoving = move.lengthSq() > 0.001 || !this.player.grounded;
+    this.updateSprint(delta, move.lengthSq() > 0.001);
+    this.updateBhopMovement(move, delta);
+
+    if (this.mouseDown && !this.countdownActive) {
+      if (this.player.weaponConfig.automatic) {
+        this.shootPlayerWeapon();
+      } else if (this.singleShotQueued) {
+        this.shootPlayerWeapon();
+        this.singleShotQueued = false;
+      }
+    }
+  }
+
+  updateBhopMovement(move, delta) {
+    const wantsJump = this.keys.has(this.keybinds.jump);
+    const jumpedThisFrame = wantsJump && this.player.grounded;
+    if (jumpedThisFrame) this.player.jump();
+
+    if (this.player.grounded && !jumpedThisFrame) this.applyGroundFriction(delta);
+
+    if (move.lengthSq() > 0) {
+      const wishDir = move.normalize();
+      const wishSpeed = this.player.speed;
+      const acceleration = this.player.grounded ? GROUND_ACCELERATION : AIR_ACCELERATION;
+      this.acceleratePlayer(wishDir, wishSpeed, acceleration, delta);
+    }
+
+    this.clampBhopSpeed();
+    this.movePlayerByVelocity(delta);
+  }
+
+  applyGroundFriction(delta) {
+    const speed = Math.hypot(this.player.velocity.x, this.player.velocity.z);
+    if (speed <= 0.001) {
+      this.player.velocity.x = 0;
+      this.player.velocity.z = 0;
+      return;
+    }
+
+    const control = Math.max(speed, GROUND_STOP_SPEED);
+    const drop = control * GROUND_FRICTION * delta;
+    const newSpeed = Math.max(0, speed - drop);
+    const scale = newSpeed / speed;
+    this.player.velocity.x *= scale;
+    this.player.velocity.z *= scale;
+  }
+
+  acceleratePlayer(wishDir, wishSpeed, acceleration, delta) {
+    const currentSpeed = this.player.velocity.x * wishDir.x + this.player.velocity.z * wishDir.z;
+    const addSpeed = wishSpeed - currentSpeed;
+    if (addSpeed <= 0) return;
+
+    const accelSpeed = Math.min(acceleration * wishSpeed * delta, addSpeed);
+    this.player.velocity.x += wishDir.x * accelSpeed;
+    this.player.velocity.z += wishDir.z * accelSpeed;
+  }
+
+  clampBhopSpeed() {
+    const speed = Math.hypot(this.player.velocity.x, this.player.velocity.z);
+    const maxSpeed = MAX_BHOP_SPEED * (this.player.boostTimer > 0 ? 1.35 : 1);
+    if (speed <= maxSpeed) return;
+    const scale = maxSpeed / speed;
+    this.player.velocity.x *= scale;
+    this.player.velocity.z *= scale;
+  }
+
+  movePlayerByVelocity(delta) {
+    const dx = this.player.velocity.x * delta;
+    const dz = this.player.velocity.z * delta;
+    if (Math.abs(dx) > 0 && !this.player.moveAxis(dx, 0)) this.player.velocity.x = 0;
+    if (Math.abs(dz) > 0 && !this.player.moveAxis(0, dz)) this.player.velocity.z = 0;
+  }
+
+  canPlayerOccupy(player, x, z) {
+    if (!pointInsideOval(x, z, PLAYER_RADIUS + 0.25)) return false;
+
+    for (const barrier of this.spawnBarriers) {
+      const dx = Math.abs(x - barrier.position.x);
+      const dz = Math.abs(z - barrier.position.z);
+      if (dx < 0.5 + PLAYER_RADIUS && dz < 2.2 + PLAYER_RADIUS) return false;
+    }
+
+    for (const gate of this.countdownGates) {
+      if (!gate.visible) continue;
+      const dx = Math.abs(x - gate.position.x);
+      const dz = Math.abs(z - gate.position.z);
+      if (dx < 0.45 + PLAYER_RADIUS && dz < 5.55 + PLAYER_RADIUS) return false;
+    }
+
+    for (const box of this.boxes) {
+      if (box.blocksAt(x, z, PLAYER_RADIUS, player)) return false;
+    }
+
+    return true;
+  }
+
+  findGroundY(player) {
+    let floor = 0;
+    for (const box of this.boxes) {
+      const stepAssistHeight = player.isCrouching ? CROUCH_STEP_TO_BIG_ASSIST : STEP_BOX_HEIGHT - 0.12;
+      const topPadding = box.type === "big" && player.floorY >= stepAssistHeight ? STEP_TO_BIG_ASSIST : -0.08;
+      if (!box.containsTop(player.position.x, player.position.z, topPadding)) continue;
+      if (box.type === "small") {
+        floor = Math.max(floor, box.size.y);
+      } else if (
+        player.groundY >= STEP_BOX_HEIGHT - 0.1 ||
+        player.floorY >= box.size.y - (player.isCrouching ? CROUCH_JUMP_LAND_TOLERANCE : BIG_BOX_LAND_TOLERANCE)
+      ) {
+        floor = Math.max(floor, box.size.y);
+      }
+    }
+    return floor;
+  }
+
+  pushOutOfInvalidBigBox(player) {
+    for (const box of this.boxes) {
+      if (box.type !== "big") continue;
+      if (!box.containsFootprint(player.position.x, player.position.z, PLAYER_RADIUS * 0.35)) continue;
+      if (player.groundY >= STEP_BOX_HEIGHT - 0.1 && player.floorY >= STEP_BOX_HEIGHT - 0.12) continue;
+      const landTolerance = player.isCrouching ? CROUCH_JUMP_LAND_TOLERANCE : BIG_BOX_LAND_TOLERANCE;
+      if (player.floorY >= box.size.y - landTolerance) continue;
+
+      const localX = player.position.x - box.mesh.position.x;
+      const localZ = player.position.z - box.mesh.position.z;
+      const pushX = box.size.x / 2 + PLAYER_RADIUS + 0.03 - Math.abs(localX);
+      const pushZ = box.size.z / 2 + PLAYER_RADIUS + 0.03 - Math.abs(localZ);
+
+      if (pushX < pushZ) {
+        player.position.x = box.mesh.position.x + Math.sign(localX || 1) * (box.size.x / 2 + PLAYER_RADIUS + 0.03);
+      } else {
+        player.position.z = box.mesh.position.z + Math.sign(localZ || 1) * (box.size.z / 2 + PLAYER_RADIUS + 0.03);
+      }
+    }
+  }
+
+  getWeaponSpread(player, config) {
+    if (player.isHuman && this.isScoped) return config.scopedSpread ?? config.spread;
+    if (player.isHuman && config.stillFirstShotAccuracy && !player.isMoving && player.sprayPenalty <= 0.01) return 0;
+
+    const movementSpread = player.isHuman && player.isMoving ? config.movingSpread ?? config.spread : config.spread;
+    const spraySpread = (config.spraySpread ?? 0) * (player.sprayPenalty ?? 0);
+    return movementSpread + spraySpread;
+  }
+
+  applyWeaponSpread(direction, spread) {
+    const shot = direction.clone();
+    if (spread <= 0) return shot.normalize();
+    shot.x += (Math.random() - 0.5) * spread;
+    shot.y += (Math.random() - 0.5) * spread;
+    shot.z += (Math.random() - 0.5) * spread;
+    return shot.normalize();
+  }
+
+  kickWeapon(key = this.currentWeaponKey) {
+    if (!this.weapon) return;
+    if (key === "sniper") {
+      this.weapon.position.z = -0.54;
+      this.weapon.rotation.x = -0.16;
+      return;
+    }
+    this.weapon.position.z = -0.62;
+  }
+
+  spawnBullet(owner, position, direction, config = rifleConfig) {
+    this.bullets.push(new Bullet(this, owner, position, direction, config));
+  }
+
+  sendMultiplayerShot(position, direction, weaponKey) {
+    if (!this.multiplayerMode || !this.multiplayerLobby) return;
+    fetch(`/api/lobbies/${this.multiplayerLobby.id}/shot`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        playerId: this.multiplayerPlayerId,
+        weaponKey,
+        position: { x: position.x, y: position.y, z: position.z },
+        direction: { x: direction.x, y: direction.y, z: direction.z }
+      })
+    }).catch(() => {});
+  }
+
+  handleMultiplayerHit(hitPlayer, damage, zone, source) {
+    const instantHeadshot = zone === "head" && source?.weaponConfig?.headshotInstantKill !== false;
+    const finalDamage = instantHeadshot ? hitPlayer.hp : damage;
+
+    if (hitPlayer === this.player) {
+      this.player.takeDamage(finalDamage, zone, source);
+      this.reportMultiplayerDamage(this.multiplayerPlayerId, finalDamage, zone, this.remotePlayerId);
+      return;
+    }
+
+    if (hitPlayer === this.remotePlayer) {
+      this.spawnDamageText(
+        hitPlayer.position.clone().add(new THREE.Vector3(0, 2.35, 0)),
+        instantHeadshot ? "HEADSHOT" : `-${finalDamage}`,
+        zone === "head" ? "#ff3636" : zone === "legs" ? "#8fd5ff" : "#ffd166"
+      );
+      this.reportMultiplayerDamage(this.remotePlayerId, finalDamage, zone, this.multiplayerPlayerId);
+    }
+  }
+
+  reportMultiplayerDamage(targetPlayerId, amount, zone, sourcePlayerId) {
+    if (!this.multiplayerMode || !this.multiplayerLobby || !targetPlayerId || !sourcePlayerId) return;
+    fetch(`/api/lobbies/${this.multiplayerLobby.id}/damage`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        sourcePlayerId,
+        targetPlayerId,
+        amount,
+        zone
+      })
+    }).catch(() => {});
+  }
+
+  spawnDamageText(position, text, color) {
+    const sprite = makeTextSprite(text, color);
+    sprite.position.copy(position);
+    this.floaters.push(sprite);
+    this.scene.add(sprite);
+  }
+
+  hasLineOfSight(position, direction, distance, ignoredPlayers = []) {
+    const raycaster = new THREE.Raycaster(position, direction, 0, distance);
+    const solids = raycaster.intersectObjects(this.solidMeshes, false);
+    if (solids.length > 0) return false;
+
+    const hits = raycaster
+      .intersectObjects(this.hitMeshes, false)
+      .filter((hit) => !ignoredPlayers.includes(hit.object.userData.player));
+    return hits.length > 0;
+  }
+
+  updatePickups(delta) {
+    this.healItem.update(delta);
+
+    for (const pad of this.boostPads) {
+      for (const player of this.players) {
+        if (player.alive && pad.touches(player)) player.boostTimer = BOOST_TIME;
+      }
+    }
+
+    if (this.healItem.touches(this.player)) {
+      this.player.healFull();
+      this.healItem.pickUp();
+    }
+
+    if (this.npc && this.healItem.touches(this.npc)) {
+      this.npc.healFull();
+      this.healItem.pickUp();
+    }
+  }
+
+  updateBullets(delta) {
+    for (const bullet of this.bullets) bullet.update(delta);
+    this.bullets = this.bullets.filter((bullet) => bullet.alive);
+  }
+
+  updateFloaters(delta) {
+    for (const floater of this.floaters) {
+      floater.userData.life -= delta;
+      floater.position.y += delta * 1.2;
+      floater.material.opacity = clamp(floater.userData.life, 0, 1);
+      floater.lookAt(this.camera.position);
+      if (floater.userData.life <= 0) {
+        this.scene.remove(floater);
+        floater.material.map.dispose();
+        floater.material.dispose();
+      }
+    }
+    this.floaters = this.floaters.filter((floater) => floater.userData.life > 0);
+  }
+
+  updateCamera() {
+    if (this.weapon) {
+      const targetZ = this.currentWeaponKey === "sniper" ? -0.86 : -0.72;
+      this.weapon.position.z = THREE.MathUtils.lerp(this.weapon.position.z, targetZ, 0.18);
+      this.weapon.rotation.x = THREE.MathUtils.lerp(this.weapon.rotation.x, -0.04, 0.16);
+      this.weapon.visible = !this.isScoped;
+    }
+    const targetFov = this.isScoped ? SNIPER_CAMERA_FOV : DEFAULT_CAMERA_FOV;
+    if (Math.abs(this.camera.fov - targetFov) > 0.01) {
+      this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetFov, 0.22);
+      this.camera.updateProjectionMatrix();
+    }
+    const eye = this.player.getEyePosition();
+    this.camera.position.copy(eye);
+    this.camera.rotation.set(this.player.pitch, this.player.yaw, 0, "YXZ");
+  }
+
+  updateUI() {
+    const playerRatio = clamp(this.player.hp / MAX_HP, 0, 1);
+    this.playerHpFill.style.width = `${playerRatio * 100}%`;
+    this.playerHpText.textContent = `${this.player.hp} / ${MAX_HP}`;
+    const staminaRatio = clamp(this.stamina / MAX_STAMINA, 0, 1);
+    this.staminaFill.style.width = `${staminaRatio * 100}%`;
+    this.staminaText.textContent = `${Math.round(this.stamina)} / ${MAX_STAMINA}`;
+    this.staminaFill.classList.toggle("empty", this.staminaLocked);
+
+    if (this.player.boostTimer > 0) {
+      this.boostStatus.textContent = `Speed boost ${this.player.boostTimer.toFixed(1)}s`;
+    } else {
+      this.boostStatus.textContent = "";
+    }
+    this.updateWeaponBars();
+  }
+
+  endGame(message) {
+    this.gameOver = true;
+    this.mouseDown = false;
+    this.rightMouseDown = false;
+    this.updateScopeState();
+    this.keys.clear();
+    this.winnerText.textContent = message;
+    this.gameOverOverlay.classList.remove("hidden");
+    if (document.pointerLockElement) document.exitPointerLock();
+  }
+
+  animate() {
+    requestAnimationFrame(() => this.animate());
+    const delta = Math.min(this.clock.getDelta(), 0.05);
+
+    if (this.started && !this.paused && !this.gameOver) {
+      this.updateCountdown(delta);
+      this.handlePlayerInput(delta);
+      if (this.npc) this.npc.updateAI(delta);
+      this.updatePickups(delta);
+      this.updateBullets(delta);
+      this.updateReload(delta);
+      this.updateMultiplayer(delta);
+
+      for (const player of this.players) player.update(delta);
+      this.updateFloaters(delta);
+      this.updateCamera();
+      this.updateUI();
+    } else {
+      this.updateFloaters(delta);
+    }
+
+    this.renderer.render(this.scene, this.camera);
+  }
+}
+
+new Game();

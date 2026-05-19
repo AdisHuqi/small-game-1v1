@@ -1,0 +1,263 @@
+const http = require("http");
+const fs = require("fs");
+const path = require("path");
+const crypto = require("crypto");
+
+const PORT = Number(process.env.PORT || 3000);
+const ROOT = __dirname;
+const DATA_DIR = path.join(ROOT, "data");
+const DB_PATH = path.join(DATA_DIR, "db.json");
+
+const contentTypes = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8"
+};
+
+function ensureDb() {
+  if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+  if (!fs.existsSync(DB_PATH)) {
+    fs.writeFileSync(DB_PATH, JSON.stringify({ profiles: {}, lobbies: {} }, null, 2));
+  }
+}
+
+function readDb() {
+  ensureDb();
+  return JSON.parse(fs.readFileSync(DB_PATH, "utf8"));
+}
+
+function writeDb(db) {
+  ensureDb();
+  fs.writeFileSync(DB_PATH, JSON.stringify(db, null, 2));
+}
+
+function sendJson(res, status, value) {
+  res.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store"
+  });
+  res.end(JSON.stringify(value));
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let body = "";
+    req.on("data", (chunk) => {
+      body += chunk;
+      if (body.length > 1_000_000) {
+        req.destroy();
+        reject(new Error("Body too large"));
+      }
+    });
+    req.on("end", () => {
+      try {
+        resolve(body ? JSON.parse(body) : {});
+      } catch {
+        reject(new Error("Invalid JSON"));
+      }
+    });
+  });
+}
+
+function safeFilePath(urlPath) {
+  const requested = urlPath === "/" ? "/index.html" : urlPath;
+  const cleanPath = path.normalize(decodeURIComponent(requested)).replace(/^(\.\.[/\\])+/, "");
+  const fullPath = path.join(ROOT, cleanPath);
+  return fullPath.startsWith(ROOT) ? fullPath : null;
+}
+
+function cleanProfile(settings) {
+  return {
+    gameTitle: String(settings.gameTitle || "Oval Arena FPS").slice(0, 28),
+    username: String(settings.username || "Player").slice(0, 16),
+    sensitivityMultiplier: Math.max(0.5, Math.min(2.5, Number(settings.sensitivityMultiplier) || 1)),
+    keybinds: settings.keybinds && typeof settings.keybinds === "object" ? settings.keybinds : {},
+    updatedAt: new Date().toISOString()
+  };
+}
+
+function makeLobbyCode(lobbies) {
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const code = String(Math.floor(100000 + Math.random() * 900000));
+    if (!lobbies[code]) return code;
+  }
+  return String(Date.now()).slice(-6);
+}
+
+function cleanPlayerName(name) {
+  return String(name || "Player").slice(0, 16);
+}
+
+function makeLobbyPlayer(body, slot) {
+  return {
+    id: String(body.playerId || crypto.randomUUID()),
+    name: cleanPlayerName(body.playerName || body.name),
+    slot,
+    hp: 150,
+    alive: true,
+    state: null,
+    lastSeen: Date.now()
+  };
+}
+
+function publicLobby(lobby) {
+  return {
+    id: lobby.id,
+    name: lobby.name,
+    hostPlayerId: lobby.hostPlayerId,
+    players: Object.values(lobby.players || {}),
+    events: lobby.events || [],
+    createdAt: lobby.createdAt
+  };
+}
+
+async function handleApi(req, res, url) {
+  const db = readDb();
+  const profileMatch = url.pathname.match(/^\/api\/profiles\/([^/]+)$/);
+  if (profileMatch && req.method === "GET") {
+    const profileId = profileMatch[1];
+    return sendJson(res, 200, { profile: db.profiles[profileId] || null });
+  }
+
+  if (profileMatch && req.method === "PUT") {
+    const profileId = profileMatch[1];
+    const body = await readBody(req);
+    db.profiles[profileId] = cleanProfile(body);
+    writeDb(db);
+    return sendJson(res, 200, { ok: true, profile: db.profiles[profileId] });
+  }
+
+  if (url.pathname === "/api/lobbies" && req.method === "GET") {
+    return sendJson(res, 200, { lobbies: Object.values(db.lobbies) });
+  }
+
+  if (url.pathname === "/api/lobbies" && req.method === "POST") {
+    const body = await readBody(req);
+    const lobbyId = makeLobbyCode(db.lobbies);
+    const player = makeLobbyPlayer(body, 0);
+    db.lobbies[lobbyId] = {
+      id: lobbyId,
+      name: String(body.name || "Friend Lobby").slice(0, 24),
+      hostProfileId: String(body.hostProfileId || ""),
+      hostPlayerId: player.id,
+      players: { [player.id]: player },
+      events: [],
+      createdAt: new Date().toISOString()
+    };
+    writeDb(db);
+    return sendJson(res, 201, { lobby: publicLobby(db.lobbies[lobbyId]), playerId: player.id });
+  }
+
+  const lobbyMatch = url.pathname.match(/^\/api\/lobbies\/(\d{6})(?:\/([^/]+))?$/);
+  if (lobbyMatch) {
+    const lobbyId = lobbyMatch[1];
+    const action = lobbyMatch[2] || "";
+    const lobby = db.lobbies[lobbyId];
+    if (!lobby) return sendJson(res, 404, { error: "Lobby not found" });
+    if (Array.isArray(lobby.players)) lobby.players = {};
+    lobby.players ||= {};
+    lobby.events ||= [];
+
+    if (!action && req.method === "GET") {
+      return sendJson(res, 200, { lobby: publicLobby(lobby) });
+    }
+
+    if (action === "join" && req.method === "POST") {
+      const body = await readBody(req);
+      const playerId = String(body.playerId || crypto.randomUUID());
+      let player = lobby.players[playerId];
+      if (!player) {
+        const playerCount = Object.keys(lobby.players).length;
+        if (playerCount >= 2) return sendJson(res, 409, { error: "Lobby is full" });
+        player = makeLobbyPlayer({ ...body, playerId }, playerCount);
+        lobby.players[player.id] = player;
+      }
+      player.name = cleanPlayerName(body.playerName || body.name);
+      player.lastSeen = Date.now();
+      writeDb(db);
+      return sendJson(res, 200, { lobby: publicLobby(lobby), playerId: player.id });
+    }
+
+    if (action === "state" && req.method === "POST") {
+      const body = await readBody(req);
+      const player = lobby.players[String(body.playerId || "")];
+      if (!player) return sendJson(res, 403, { error: "Player is not in this lobby" });
+      player.name = cleanPlayerName(body.playerName || body.name);
+      player.lastSeen = Date.now();
+      player.state = body.state && typeof body.state === "object" ? body.state : player.state;
+      if (typeof body.hp === "number") player.hp = Math.max(0, Math.min(150, body.hp));
+      player.alive = player.hp > 0;
+      lobby.events = lobby.events.filter((event) => Date.now() - event.createdAt < 5000);
+      writeDb(db);
+      return sendJson(res, 200, { lobby: publicLobby(lobby) });
+    }
+
+    if (action === "shot" && req.method === "POST") {
+      const body = await readBody(req);
+      const player = lobby.players[String(body.playerId || "")];
+      if (!player) return sendJson(res, 403, { error: "Player is not in this lobby" });
+      const event = {
+        id: crypto.randomUUID(),
+        type: "shot",
+        playerId: player.id,
+        weaponKey: body.weaponKey === "sniper" ? "sniper" : "rifle",
+        position: body.position,
+        direction: body.direction,
+        createdAt: Date.now()
+      };
+      lobby.events.push(event);
+      writeDb(db);
+      return sendJson(res, 200, { event });
+    }
+
+    if (action === "damage" && req.method === "POST") {
+      const body = await readBody(req);
+      const source = lobby.players[String(body.sourcePlayerId || "")];
+      const target = lobby.players[String(body.targetPlayerId || "")];
+      if (!source || !target) return sendJson(res, 403, { error: "Invalid damage players" });
+      const amount = Math.max(0, Math.min(150, Number(body.amount) || 0));
+      target.hp = Math.max(0, target.hp - amount);
+      target.alive = target.hp > 0;
+      lobby.events.push({
+        id: crypto.randomUUID(),
+        type: "damage",
+        sourcePlayerId: source.id,
+        targetPlayerId: target.id,
+        amount,
+        zone: String(body.zone || "body"),
+        hp: target.hp,
+        createdAt: Date.now()
+      });
+      writeDb(db);
+      return sendJson(res, 200, { lobby: publicLobby(lobby) });
+    }
+  }
+
+  return sendJson(res, 404, { error: "API route not found" });
+}
+
+const server = http.createServer(async (req, res) => {
+  try {
+    const url = new URL(req.url, `http://${req.headers.host}`);
+    if (url.pathname.startsWith("/api/")) return await handleApi(req, res, url);
+
+    const filePath = safeFilePath(url.pathname);
+    if (!filePath || !fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+      res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+      return res.end("Not found");
+    }
+
+    const ext = path.extname(filePath);
+    res.writeHead(200, {
+      "Content-Type": contentTypes[ext] || "application/octet-stream"
+    });
+    fs.createReadStream(filePath).pipe(res);
+  } catch (error) {
+    sendJson(res, 500, { error: error.message || "Server error" });
+  }
+});
+
+server.listen(PORT, () => {
+  console.log(`Oval Arena FPS backend running at http://localhost:${PORT}/`);
+});
