@@ -41,6 +41,9 @@ const MULTIPLAYER_SYNC_INTERVAL = 0.035;
 const REMOTE_INTERPOLATION_SPEED = 10;
 const REMOTE_TELEPORT_DISTANCE = 14;
 const REMOTE_EXTRAPOLATION_LIMIT = 0.18;
+const SHERIFF_PULSE_TIME = 0.18;
+const SHERIFF_DRAW_TIME = 0.34;
+const SHERIFF_INSPECT_TIME = 0.46;
 
 const defaultKeybinds = {
   forward: "KeyW",
@@ -54,6 +57,7 @@ const defaultKeybinds = {
   inventory: "KeyI",
   rifle: "Digit1",
   sniper: "Digit2",
+  inspect: "KeyY",
   pause: "Escape"
 };
 
@@ -69,6 +73,7 @@ const keybindLabels = {
   inventory: "Inventory",
   rifle: "Sheriff",
   sniper: "Sniper",
+  inspect: "Inspect",
   pause: "Pause"
 };
 
@@ -804,6 +809,8 @@ class Game {
     this.reloadWeaponKey = null;
     this.audioContext = null;
     this.weaponPulseTimer = 0;
+    this.weaponDrawTimer = 0;
+    this.weaponInspectTimer = 0;
     this.muzzleFlash = null;
 
     this.solidMeshes = [];
@@ -1354,6 +1361,7 @@ class Game {
       if (this.isAction(event.code, "rifle")) this.setWeapon("rifle");
       if (this.isAction(event.code, "sniper")) this.setWeapon("sniper");
       if (this.isAction(event.code, "reload")) this.startReload(this.currentWeaponKey);
+      if (this.isAction(event.code, "inspect")) this.inspectWeapon();
       if (this.isAction(event.code, "jump") && this.started && !this.paused && !this.gameOver) {
         event.preventDefault();
         this.player.isCrouching = this.keys.has(this.keybinds.crouch);
@@ -1973,7 +1981,8 @@ class Game {
       `${this.keyLabel(this.keybinds.crouch)} crouch | ` +
       `${this.keyLabel(this.keybinds.jump)} jump | Mouse aim | Left click shoot | Right click scope | ` +
       `${this.keyLabel(this.keybinds.reload)} reload | ${this.keyLabel(this.keybinds.rifle)} sheriff | ` +
-      `${this.keyLabel(this.keybinds.sniper)} sniper | ${this.keyLabel(this.keybinds.inventory)} inventory | ` +
+      `${this.keyLabel(this.keybinds.sniper)} sniper | ${this.keyLabel(this.keybinds.inspect)} inspect | ` +
+      `${this.keyLabel(this.keybinds.inventory)} inventory | ` +
       `${this.keyLabel(this.keybinds.pause)} pause`;
   }
 
@@ -1996,6 +2005,7 @@ class Game {
       this.reloadWeaponKey = null;
     }
     this.buildFirstPersonWeapon(key);
+    this.playWeaponDrawAnimation(key);
     this.updateScopeState();
     this.updateWeaponUI();
   }
@@ -2424,10 +2434,29 @@ class Game {
       this.weapon.rotation.x = -0.16;
       return;
     }
-    this.weaponPulseTimer = 0.18;
+    this.weaponPulseTimer = SHERIFF_PULSE_TIME;
     this.weapon.position.z = -0.32;
     this.weapon.rotation.x = -0.18;
     this.playSheriffShotSound();
+  }
+
+  playWeaponDrawAnimation(key = this.currentWeaponKey) {
+    if (!this.weapon) return;
+    if (key === "sniper") {
+      this.weaponDrawTimer = 0;
+      return;
+    }
+    this.weaponDrawTimer = SHERIFF_DRAW_TIME;
+    this.weaponInspectTimer = 0;
+    this.weapon.position.set(0.55, -0.55, -0.28);
+    this.weapon.rotation.set(0.32, -0.42, 0.28);
+  }
+
+  inspectWeapon() {
+    if (!this.started || this.paused || this.gameOver || this.currentWeaponKey !== "rifle") return;
+    this.weaponInspectTimer = SHERIFF_INSPECT_TIME;
+    this.weaponPulseTimer = SHERIFF_PULSE_TIME;
+    this.playSheriffInspectSound();
   }
 
   playSheriffShotSound() {
@@ -2477,6 +2506,47 @@ class Game {
       noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
       noise.connect(filter).connect(noiseGain).connect(master);
       noise.start(now);
+    } catch {
+      // Audio is optional; some browsers block it until a user gesture.
+    }
+  }
+
+  playSheriffInspectSound() {
+    try {
+      this.audioContext ||= new (window.AudioContext || window.webkitAudioContext)();
+      const ctx = this.audioContext;
+      if (ctx.state === "suspended") ctx.resume();
+      const now = ctx.currentTime;
+
+      const master = ctx.createGain();
+      master.gain.setValueAtTime(0.16, now);
+      master.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+      master.connect(ctx.destination);
+
+      for (let i = 0; i < 3; i++) {
+        const ping = ctx.createOscillator();
+        ping.type = "sine";
+        ping.frequency.setValueAtTime(520 + i * 180, now + i * 0.055);
+        ping.frequency.exponentialRampToValueAtTime(1040 + i * 220, now + i * 0.055 + 0.11);
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(0.001, now + i * 0.055);
+        gain.gain.linearRampToValueAtTime(0.16 - i * 0.03, now + i * 0.055 + 0.012);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.055 + 0.16);
+        ping.connect(gain).connect(master);
+        ping.start(now + i * 0.055);
+        ping.stop(now + i * 0.055 + 0.17);
+      }
+
+      const low = ctx.createOscillator();
+      low.type = "triangle";
+      low.frequency.setValueAtTime(90, now);
+      low.frequency.exponentialRampToValueAtTime(42, now + 0.34);
+      const lowGain = ctx.createGain();
+      lowGain.gain.setValueAtTime(0.08, now);
+      lowGain.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+      low.connect(lowGain).connect(master);
+      low.start(now);
+      low.stop(now + 0.4);
     } catch {
       // Audio is optional; some browsers block it until a user gesture.
     }
@@ -2593,11 +2663,28 @@ class Game {
   updateCamera(delta = 0.016) {
     if (this.weapon) {
       this.weaponPulseTimer = Math.max(0, this.weaponPulseTimer - delta);
-      const pulse = clamp(this.weaponPulseTimer / 0.18, 0, 1);
+      this.weaponDrawTimer = Math.max(0, this.weaponDrawTimer - delta);
+      this.weaponInspectTimer = Math.max(0, this.weaponInspectTimer - delta);
+      const pulse = clamp(this.weaponPulseTimer / SHERIFF_PULSE_TIME, 0, 1);
+      const draw = clamp(this.weaponDrawTimer / SHERIFF_DRAW_TIME, 0, 1);
+      const inspect = clamp(this.weaponInspectTimer / SHERIFF_INSPECT_TIME, 0, 1);
+      const inspectWave = Math.sin((1 - inspect) * Math.PI);
       const targetZ = this.currentWeaponKey === "sniper" ? -0.86 : -0.52;
-      this.weapon.position.z = THREE.MathUtils.lerp(this.weapon.position.z, targetZ, 0.18);
-      this.weapon.rotation.x = THREE.MathUtils.lerp(this.weapon.rotation.x, this.currentWeaponKey === "sniper" ? -0.04 : -0.02, 0.16);
-      this.weapon.rotation.z = Math.sin(pulse * Math.PI) * 0.035;
+      const drawOffsetX = this.currentWeaponKey === "sniper" ? 0 : draw * 0.22;
+      const drawOffsetY = this.currentWeaponKey === "sniper" ? 0 : -draw * 0.18;
+      const drawOffsetZ = this.currentWeaponKey === "sniper" ? 0 : draw * 0.18;
+      const inspectOffsetX = this.currentWeaponKey === "sniper" ? 0 : inspectWave * 0.08;
+      const inspectOffsetY = this.currentWeaponKey === "sniper" ? 0 : inspectWave * 0.05;
+      this.weapon.position.x = THREE.MathUtils.lerp(this.weapon.position.x, (this.currentWeaponKey === "sniper" ? 0.38 : 0.32) + drawOffsetX + inspectOffsetX, 0.18);
+      this.weapon.position.y = THREE.MathUtils.lerp(this.weapon.position.y, (this.currentWeaponKey === "sniper" ? -0.32 : -0.28) + drawOffsetY + inspectOffsetY, 0.18);
+      this.weapon.position.z = THREE.MathUtils.lerp(this.weapon.position.z, targetZ + drawOffsetZ, 0.18);
+      this.weapon.rotation.x = THREE.MathUtils.lerp(
+        this.weapon.rotation.x,
+        (this.currentWeaponKey === "sniper" ? -0.04 : -0.02) + draw * 0.26 - inspectWave * 0.16,
+        0.16
+      );
+      this.weapon.rotation.y = THREE.MathUtils.lerp(this.weapon.rotation.y, -0.08 - draw * 0.22 + inspectWave * 0.32, 0.16);
+      this.weapon.rotation.z = Math.sin(pulse * Math.PI) * 0.035 + draw * 0.22 - inspectWave * 0.28;
       this.weapon.visible = !this.isScoped;
       if (this.muzzleFlash) {
         this.muzzleFlash.material.opacity = pulse * 0.9;
