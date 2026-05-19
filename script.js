@@ -355,10 +355,13 @@ class Player {
     this.mesh = this.createBody(color);
     this.visualParts = {};
     this.healthBar = this.createHealthBar();
+    this.nameplate = null;
+    this.nameplateText = "";
     if (!isHuman) {
       this.mesh.add(this.healthBar);
       this.healthBar.position.set(0, PLAYER_HEIGHT + 0.5, 0);
       this.healthBar.visible = false;
+      this.setNameplate(this.name);
     }
     this.hitMeshes = [];
     this.addHitZone("legs", new THREE.Vector3(0, 0.45, 0), new THREE.Vector3(0.9, 0.9, 0.9));
@@ -424,6 +427,22 @@ class Player {
     group.add(back, fill);
     group.userData.fill = fill;
     return group;
+  }
+
+  setNameplate(name) {
+    if (this.isHuman) return;
+    const nextName = String(name || "Player").slice(0, 16);
+    if (this.nameplate && this.nameplateText === nextName) return;
+    if (this.nameplate) {
+      this.mesh.remove(this.nameplate);
+      this.nameplate.material.map.dispose();
+      this.nameplate.material.dispose();
+    }
+    this.nameplateText = nextName;
+    this.nameplate = makeTextSprite(nextName, "#ffffff", 44);
+    this.nameplate.scale.set(1.8, 0.9, 1);
+    this.nameplate.position.set(0, PLAYER_HEIGHT + 0.9, 0);
+    this.mesh.add(this.nameplate);
   }
 
   addHitZone(zone, center, scale) {
@@ -523,7 +542,13 @@ class Player {
       const hpRatio = clamp(this.hp / MAX_HP, 0, 1);
       this.healthBar.userData.fill.scale.x = hpRatio;
       this.healthBar.userData.fill.position.x = -0.86 * (1 - hpRatio);
+      this.healthBar.visible = !this.isHuman && this.alive;
       this.healthBar.lookAt(this.game.camera.position);
+    }
+
+    if (this.nameplate) {
+      this.nameplate.visible = !this.isHuman && this.alive;
+      this.nameplate.lookAt(this.game.camera.position);
     }
   }
 
@@ -551,6 +576,7 @@ class Player {
       mesh.scale.y = zone.scaleY / mesh.geometry.parameters.height;
     }
     if (this.healthBar?.parent) this.healthBar.position.y = crouch ? 1.95 : PLAYER_HEIGHT + 0.5;
+    if (this.nameplate?.parent) this.nameplate.position.y = crouch ? 2.28 : PLAYER_HEIGHT + 0.9;
   }
 
   canShoot() {
@@ -1898,6 +1924,7 @@ class Game {
     if (remote && this.remotePlayer) {
       this.remotePlayerId = remote.id;
       this.remotePlayer.name = remote.name || "Friend";
+      this.remotePlayer.setNameplate(this.remotePlayer.name);
       this.remotePlayer.hp = clamp(remote.hp ?? MAX_HP, 0, MAX_HP);
       this.remotePlayer.alive = remote.alive !== false && this.remotePlayer.hp > 0;
       this.remotePlayer.healthBar.visible = this.remotePlayer.alive;
