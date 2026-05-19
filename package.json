@@ -1,8 +1,36 @@
 {
+  "name": "small-game-1v1",
+  "version": "1.0.0",
+  "description": "Small Game 1v1 desktop client and multiplayer backend.",
+  "author": "AdisHuqi",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "desktop": "electron .",
+    "build:desktop": "electron-builder --win"
+  },
+  "main": "electron/main.js",
+  "build": {
+    "appId": "com.adishuqi.smallgame1v1",
+    "productName": "Small Game 1v1",
+    "files": [
+      "index.html",
+      "style.css",
+      "script.js",
+      "server.js",
+      "electron/**/*",
+      "node_modules/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": "nsis",
+      "signAndEditExecutable": false
+    }
   },
   "dependencies": {
     "ws": "^8.20.1"
+  },
+  "devDependencies": {
+    "electron": "^30.5.1",
+    "electron-builder": "^24.13.3"
   }
 }

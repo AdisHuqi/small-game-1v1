@@ -37,6 +37,7 @@ const SPRINT_REGEN_PER_SECOND = 22;
 const SPRINT_MIN_RESTART = 10;
 const SETTINGS_STORAGE_KEY = "ovalArenaFpsSettings";
 const PROFILE_ID_STORAGE_KEY = "ovalArenaFpsProfileId";
+const DEFAULT_DESKTOP_BACKEND_URL = "https://small-game-1v1.onrender.com";
 const MULTIPLAYER_SYNC_INTERVAL = 0.035;
 const REMOTE_INTERPOLATION_SPEED = 10;
 const REMOTE_TELEPORT_DISTANCE = 14;
@@ -44,6 +45,32 @@ const REMOTE_EXTRAPOLATION_LIMIT = 0.18;
 const SHERIFF_PULSE_TIME = 0.18;
 const SHERIFF_DRAW_TIME = 0.34;
 const SHERIFF_INSPECT_TIME = 0.46;
+
+function cleanBackendUrl(value) {
+  const url = String(value || "").trim().replace(/\/+$/, "");
+  return /^https?:\/\//i.test(url) ? url : "";
+}
+
+function getBackendBaseUrl() {
+  const params = new URLSearchParams(window.location.search);
+  return cleanBackendUrl(window.electronGame?.backendUrl)
+    || cleanBackendUrl(window.GAME_BACKEND_URL)
+    || cleanBackendUrl(params.get("backend"))
+    || (window.location.protocol === "file:" ? DEFAULT_DESKTOP_BACKEND_URL : "");
+}
+
+const BACKEND_BASE_URL = getBackendBaseUrl();
+
+function apiUrl(path) {
+  return `${BACKEND_BASE_URL}${path}`;
+}
+
+function multiplayerSocketUrl() {
+  const baseUrl = BACKEND_BASE_URL || window.location.origin;
+  const url = new URL(baseUrl);
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  return url.toString().replace(/\/$/, "");
+}
 
 const defaultKeybinds = {
   forward: "KeyW",
@@ -1537,8 +1564,7 @@ class Game {
       });
     }
 
-    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-    this.multiplayerSocket = new WebSocket(`${protocol}//${window.location.host}`);
+    this.multiplayerSocket = new WebSocket(multiplayerSocketUrl());
     this.multiplayerSocket.addEventListener("message", (event) => this.handleSocketMessage(event));
     this.multiplayerSocket.addEventListener("close", () => {
       if (this.multiplayerMode) this.pauseStatus.textContent = "Multiplayer connection closed";
@@ -1628,7 +1654,7 @@ class Game {
   async pollPendingLobby() {
     if (!this.pendingMultiplayerLobby || this.started) return;
     try {
-      const response = await fetch(`/api/lobbies/${this.pendingMultiplayerLobby.id}`);
+      const response = await fetch(apiUrl(`/api/lobbies/${this.pendingMultiplayerLobby.id}`));
       if (!response.ok) return;
       const data = await response.json();
       if (data.lobby) this.handlePendingLobbyUpdate(data.lobby);
@@ -1661,7 +1687,7 @@ class Game {
     try {
       return await this.sendSocketRequest({ type: "createLobby", ...payload });
     } catch (socketError) {
-      const response = await fetch("/api/lobbies", {
+      const response = await fetch(apiUrl("/api/lobbies"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload)
@@ -1698,7 +1724,7 @@ class Game {
     try {
       return await this.sendSocketRequest({ type: "joinLobby", lobbyId: code, ...payload });
     } catch (socketError) {
-      const response = await fetch(`/api/lobbies/${code}/join`, {
+      const response = await fetch(apiUrl(`/api/lobbies/${code}/join`), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload)
@@ -1779,7 +1805,7 @@ class Game {
 
   async loadBackendSettings() {
     try {
-      const response = await fetch(`/api/profiles/${encodeURIComponent(this.profileId)}`);
+      const response = await fetch(apiUrl(`/api/profiles/${encodeURIComponent(this.profileId)}`));
       if (!response.ok) return;
       const data = await response.json();
       if (!data.profile) return;
@@ -1796,7 +1822,7 @@ class Game {
 
   async saveSettingsToBackend(settings) {
     try {
-      await fetch(`/api/profiles/${encodeURIComponent(this.profileId)}`, {
+      await fetch(apiUrl(`/api/profiles/${encodeURIComponent(this.profileId)}`), {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(settings)
