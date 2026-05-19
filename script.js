@@ -778,6 +778,9 @@ class Game {
     this.multiplayerSocket = null;
     this.multiplayerSocketRequests = new Map();
     this.nextSocketRequestId = 1;
+    this.pendingMultiplayerLobby = null;
+    this.pendingMultiplayerPlayerId = null;
+    this.pendingLobbyPollTimer = null;
     this.processedMultiplayerEvents = new Set();
     this.remotePlayer = null;
     this.remotePlayerId = null;
@@ -1494,7 +1497,10 @@ class Game {
       return;
     }
 
-    if (message.type === "lobbyUpdate" && message.lobby) this.applyMultiplayerLobby(message.lobby);
+    if (message.type === "lobbyUpdate" && message.lobby) {
+      if (this.pendingMultiplayerLobby) this.handlePendingLobbyUpdate(message.lobby);
+      else this.applyMultiplayerLobby(message.lobby);
+    }
     if (message.type === "lobbyReset" && message.lobby) this.resetLocalMultiplayerRound(message.lobby);
     if (message.type === "restartVote") this.showRestartVoteStatus(message);
     if (message.type === "shot" && message.event) this.processMultiplayerEvents([message.event]);
@@ -1511,11 +1517,45 @@ class Game {
       const data = await this.createLobbyViaSocketOrHttp();
       this.createdLobbyCode.textContent = data.lobby.id;
       this.lobbyCodeBox.classList.remove("hidden");
-      this.multiplayerStatus.textContent = `Lobby ${data.lobby.id} is live. Your friend must use this same website link.`;
-      this.beginMultiplayer(data.lobby, data.playerId);
+      this.multiplayerStatus.textContent = `Lobby ${data.lobby.id} is live. Waiting for your friend...`;
+      this.waitForFriendToJoin(data.lobby, data.playerId);
     } catch (error) {
       this.multiplayerStatus.textContent = error.message || "Could not create lobby.";
     }
+  }
+
+  waitForFriendToJoin(lobby, playerId) {
+    this.pendingMultiplayerLobby = lobby;
+    this.pendingMultiplayerPlayerId = playerId;
+    clearInterval(this.pendingLobbyPollTimer);
+    this.pendingLobbyPollTimer = setInterval(() => this.pollPendingLobby(), 1500);
+    this.handlePendingLobbyUpdate(lobby);
+  }
+
+  async pollPendingLobby() {
+    if (!this.pendingMultiplayerLobby || this.started) return;
+    try {
+      const response = await fetch(`/api/lobbies/${this.pendingMultiplayerLobby.id}`);
+      if (!response.ok) return;
+      const data = await response.json();
+      if (data.lobby) this.handlePendingLobbyUpdate(data.lobby);
+    } catch {
+      // WebSocket updates are preferred; polling is just a safety net while waiting.
+    }
+  }
+
+  handlePendingLobbyUpdate(lobby) {
+    if (!this.pendingMultiplayerLobby || lobby.id !== this.pendingMultiplayerLobby.id) return;
+    this.pendingMultiplayerLobby = lobby;
+    const joined = lobby.players?.length || 0;
+    this.multiplayerStatus.textContent = joined >= 2 ? "Friend joined. Starting match..." : `Lobby ${lobby.id} is live. Waiting for your friend...`;
+    if (joined < 2) return;
+    clearInterval(this.pendingLobbyPollTimer);
+    this.pendingLobbyPollTimer = null;
+    const playerId = this.pendingMultiplayerPlayerId;
+    this.pendingMultiplayerLobby = null;
+    this.pendingMultiplayerPlayerId = null;
+    this.beginMultiplayer(lobby, playerId);
   }
 
   async createLobbyViaSocketOrHttp() {
@@ -1689,6 +1729,10 @@ class Game {
     this.trainingMode = false;
     this.multiplayerMode = false;
     this.multiplayerLobby = null;
+    this.pendingMultiplayerLobby = null;
+    this.pendingMultiplayerPlayerId = null;
+    clearInterval(this.pendingLobbyPollTimer);
+    this.pendingLobbyPollTimer = null;
     this.remotePlayerId = null;
     this.remoteTargetState = null;
     this.processedMultiplayerEvents.clear();
